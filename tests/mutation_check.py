@@ -140,6 +140,44 @@ MUTATIONS = [
         "      if (stale != drone.stale) {",
         "      if (true) {",
     ),
+    (
+        "motor update is exact at any step size",
+        "include/volasim/vehicles/motor.h",
+        "      decay_up_   = std::exp(-dt / time_constant_up_);\n"
+        "      decay_down_ = std::exp(-dt / time_constant_down_);",
+        "      decay_up_   = 1. - dt / time_constant_up_;\n"
+        "      decay_down_ = 1. - dt / time_constant_down_;",
+    ),
+    (
+        "spin-up and spin-down use their own time constants",
+        "include/volasim/vehicles/motor.h",
+        "command_ > speed_ ? decay_up_ : decay_down_",
+        "command_ > speed_ ? decay_down_ : decay_up_",
+    ),
+    (
+        "motor command is capped at max speed",
+        "include/volasim/vehicles/motor.h",
+        "std::clamp(speed, 0., max_speed_)",
+        "std::max(speed, 0.)",
+    ),
+    (
+        "negative thrust stops the propeller",
+        "include/volasim/vehicles/propeller.h",
+        "std::max(thrust, 0.)",
+        "thrust",
+    ),
+    (
+        "rotor drag reacts against the spin",
+        "include/volasim/vehicles/rotor.h",
+        "spin == Spin::kCounterClockwise ? 1. : -1.",
+        "spin == Spin::kCounterClockwise ? -1. : 1.",
+    ),
+    (
+        "thrust lever arm",
+        "include/volasim/vehicles/rotor.h",
+        "position.cross(thrust * Eigen::Vector3d::UnitZ())",
+        "(thrust * Eigen::Vector3d::UnitZ()).cross(position)",
+    ),
 ]
 
 
@@ -157,6 +195,8 @@ SOURCES = [
     "tests/test_command_watchdog.cpp",
     "tests/test_asset_root.cpp",
     "tests/test_drone_id.cpp",
+    "tests/test_motor.cpp",
+    "tests/test_rotor.cpp",
     "src/simulation/world_buffer.cpp",
 ]
 

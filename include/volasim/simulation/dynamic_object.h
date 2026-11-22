@@ -9,8 +9,8 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 
-#include <volasim/solvers/runge_kutta.h>
 #include <volasim_msgs/DroneState.pb.h>
+#include <Eigen/Dense>
 
 class DynamicObject {
  public:
@@ -19,8 +19,6 @@ class DynamicObject {
   virtual ~DynamicObject() {}
 
   // dynamics function
-  // virtual void update(double dt) = 0;
-
   // virtual Eigen::VectorXd dynamics(const Eigen::VectorXd& x,
   //                                  const Eigen::VectorXd& u) = 0;
 
@@ -74,8 +72,10 @@ class DynamicObject {
 
   glm::quat getYawOffset() const { return yaw_offset_; }
 
+  virtual void stepActuators(double dt) = 0;
+
   virtual void getForceAndTorque(Eigen::Vector3d& force,
-                                 Eigen::Vector3d& torque) = 0;
+                                 Eigen::Vector3d& torque) const = 0;
 
  protected:
   double dt_;

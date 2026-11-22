@@ -173,14 +173,10 @@ Through the ROS bridge:
 
 ## ⚙️ World Configuration
 
-Worlds are XML files in [`definitions/worlds/`](definitions/worlds). A vehicle carries its inertial parameters and can include sensors from templates:
+Worlds are XML files in [`definitions/worlds/`](definitions/worlds). A vehicle's mass, inertia, and rotors come from its class in [`definitions/vehicles/`](definitions/vehicles); an instance places it and can include sensors from templates:
 
 ```xml
 <vehicle name="drone1" class="hummingbird">
-  <mass>4.34</mass>
-  <inertia_matrix>0.0820 0. 0. 0. 0.0845 0. 0. 0. .1377</inertia_matrix>
-  <length>0.315</length>
-  <c_torque>8.004e-4</c_torque>
   <init_pose>-2.25 2.5 0.5</init_pose>
   <include file="./definitions/sensors/realsense.xml" x="0.025" y="0.025" z="0.01" yaw="45"/>
 </vehicle>

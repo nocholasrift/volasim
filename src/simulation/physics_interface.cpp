@@ -98,8 +98,11 @@ void PhysicsInterface::update(double dt, WorldBuffer& world_buffer) {
   for (const SimBody& sb : sim_bodies_) {
     JPH::RVec3 jolt_p = body_interface.GetPosition(sb.body);
 
+    DynamicObject& dynamics = sb.entity->getDynamics();
+    dynamics.stepActuators(dt);
+
     Eigen::Vector3d force, rpy;
-    sb.entity->getDynamics().getForceAndTorque(force, rpy);
+    dynamics.getForceAndTorque(force, rpy);
 
     JPH::Vec3 j_rpy(rpy[0], rpy[1], rpy[2]);
     JPH::Vec3 j_force(force[0], force[1], force[2]);
