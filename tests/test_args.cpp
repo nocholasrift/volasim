@@ -31,6 +31,22 @@ TEST_CASE("defaults are used when nothing is passed") {
   CHECK_FALSE(args.report_rates);
   CHECK_FALSE(args.interpolate);
   CHECK_FALSE(args.world_path.empty());
+  CHECK(args.cmd_timeout_ms == doctest::Approx(250.));
+}
+
+TEST_CASE("--cmd-timeout sets the command timeout") {
+  CHECK(parse({"volasim", "--cmd-timeout", "40"}).cmd_timeout_ms ==
+        doctest::Approx(40.));
+  CHECK_THROWS_AS(parse({"volasim", "--cmd-timeout"}), std::runtime_error);
+}
+
+TEST_CASE("degenerate command timeouts are rejected") {
+  for (const char* timeout :
+       {"0", "-1", "0.5", "nan", "inf", "1e300", "250ms", "", "fast"}) {
+    CAPTURE(timeout);
+    CHECK_THROWS_AS(parse({"volasim", "--cmd-timeout", timeout}),
+                    std::runtime_error);
+  }
 }
 
 TEST_CASE("flags are read") {

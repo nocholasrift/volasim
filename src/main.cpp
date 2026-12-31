@@ -9,11 +9,14 @@
 #include <thread>
 #define SDL_MAIN_USE_CALLBACKS 1 /* use the callbacks instead of main() */
 #include <volasim/args.h>
+#include <volasim/asset_root.h>
+#include <volasim/comms/frames.h>
+#include <volasim/comms/interface.h>
 #include <volasim/comms/overlay_convert.h>
-#include <volasim/comms/topics.h>
 #include <volasim/comms/zmq_server.h>
 #include <volasim/sensors/sensor_handoff.h>
 #include <volasim/simulation/simulation.h>
+#include <volasim_msgs/Goal.pb.h>
 #include <volasim_msgs/Trajectory.pb.h>
 
 #ifdef USE_APPLE_OPENGL_HEADERS
@@ -29,6 +32,7 @@
 
 #include <math.h>
 #include <chrono>
+#include <filesystem>
 
 // possibly add mutex to a SimState struct if needed in the future
 // removes the global variable here...
@@ -36,6 +40,84 @@ std::thread t1;
 
 Simulation& sim    = Simulation::getInstance();
 ZMQServer&  server = ZMQServer::getInstance();
+
+namespace {
+
+void publishGoal(const DroneGoal& goal) {
+  volasim_msgs::Goal    msg;
+  volasim_msgs::Header* header = msg.mutable_header();
+  header->set_stamp_ns(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                           std::chrono::system_clock::now().time_since_epoch())
+                           .count());
+  header->set_drone_id(goal.drone_id);
+  header->set_frame_id(volasim::frames::odom(goal.drone_id));
+
+  volasim_msgs::Odometry_Position* position = msg.mutable_position();
+  position->set_x(goal.pose.x);
+  position->set_y(goal.pose.y);
+  position->set_z(goal.pose.z);
+  msg.set_yaw(goal.pose.yaw);
+  msg.set_seq(goal.seq);
+
+  std::string bytes;
+  if (!msg.SerializeToString(&bytes)) {
+    std::cerr << "[comms] failed to serialize goal for drone " << goal.drone_id
+              << "\n";
+    return;
+  }
+  server.publishState(volasim::topics::goal(goal.drone_id), bytes);
+}
+
+// Drains everything waiting on the cmd socket. Only the newest command per
+// drone survives to the next physics step, so a burst costs nothing extra.
+void handleCommands() {
+  std::string topic;
+  std::string payload;
+  while (server.receiveCommand(topic, payload)) {
+    const auto parsed = volasim::topics::parse(topic);
+    if (!parsed) {
+      continue;
+    }
+
+    if (parsed->stream == "cmd") {
+      sim.setInput(parsed->drone_id, payload);
+    } else if (parsed->stream == "goal") {
+      volasim_msgs::Goal goal;
+      if (!goal.ParseFromString(payload)) {
+        std::cerr << "[comms] failed to parse goal request for drone "
+                  << parsed->drone_id << "\n";
+        continue;
+      }
+      // The request's seq is ignored: the sim assigns it.
+      sim.requestGoal(parsed->drone_id,
+                      {goal.position().x(), goal.position().y(),
+                       goal.position().z(), goal.yaw()});
+    }
+  }
+}
+
+void handleViz() {
+  std::string topic;
+  std::string payload;
+  while (server.receiveViz(topic, payload)) {
+    const auto parsed = volasim::topics::parse(topic);
+    if (!parsed || parsed->stream != "trajectory") {
+      continue;
+    }
+
+    volasim_msgs::Trajectory traj_proto;
+    if (!traj_proto.ParseFromString(payload)) {
+      std::cerr << "[overlay] failed to parse trajectory proto ("
+                << payload.size() << " bytes)\n";
+      continue;
+    }
+
+    sim.submitOverlay(volasim::topics::trajectory(parsed->drone_id),
+                      volasim::overlay::fromProto(traj_proto));
+  }
+}
+
+}  // namespace
 
 /* This function runs once at startup. */
 SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
@@ -47,15 +129,34 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
     return SDL_APP_FAILURE;
   }
 
+  // Started by name from some other directory: run from the build's copy of
+  // the assets instead, so world files resolve.
+  const std::filesystem::path cwd = std::filesystem::current_path();
+  if (const char* exe_dir = SDL_GetBasePath()) {
+    if (const auto root = volasim::assetRoot(cwd, exe_dir)) {
+      args.world_path = volasim::resolveWorldPath(args.world_path, cwd);
+      std::error_code error;
+      std::filesystem::current_path(*root, error);
+      if (error) {
+        std::cerr << "[volasim] could not move to " << *root << ": "
+                  << error.message() << "\n";
+      } else {
+        std::cout << "[volasim] no definitions/ in " << cwd << ", using "
+                  << *root << "\n";
+      }
+    }
+  }
+
   t1 = std::thread([&]() {
     // block until the world is loaded and physics is running before publishing
     sim.waitUntilRunning();
     auto next_time = std::chrono::steady_clock::now();
 
-    // Static tf never changes, so it is re-sent at a low rate purely so a bridge
-    // that connects late still receives it (ZMQ PUB/SUB does not latch).
-    constexpr auto kStaticTfPeriod = std::chrono::seconds(1);
-    auto           next_static_tf  = std::chrono::steady_clock::now();
+    // Static tf and the current goals rarely change, so they are re-sent at a
+    // low rate purely so a node that connects late still receives them (ZMQ
+    // PUB/SUB does not latch).
+    constexpr auto kResendPeriod = std::chrono::seconds(1);
+    auto           next_resend   = std::chrono::steady_clock::now();
     while (sim.isRunning()) {
       // one message per drone; the topic carries the drone id so subscribers
       // filter by drone/<id>/ in the ZMQ layer
@@ -68,12 +169,20 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
         server.publishState(volasim::topics::tf(drone_id), tf_bytes);
       }
 
+      // a new goal goes out at once rather than waiting for the next resend
+      for (const DroneGoal& goal : sim.goals().takeChanged()) {
+        publishGoal(goal);
+      }
+
       const auto now = std::chrono::steady_clock::now();
-      if (now >= next_static_tf) {
+      if (now >= next_resend) {
         for (const auto& [drone_id, tf_bytes] : sim.getStaticTransforms()) {
           server.publishState(volasim::topics::tfStatic(drone_id), tf_bytes);
         }
-        next_static_tf = now + kStaticTfPeriod;
+        for (const DroneGoal& goal : sim.goals().all()) {
+          publishGoal(goal);
+        }
+        next_resend = now + kResendPeriod;
       }
 
       for (SensorFrame& frame : sim.drainSensorFrames()) {
@@ -85,24 +194,8 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
           std::chrono::steady_clock::now() + std::chrono::microseconds(2000);
       std::this_thread::sleep_until(next_time);
 
-      std::string buffer;
-      if (server.receiveInfo(buffer)) {
-        sim.setInputs(buffer);
-      }
-
-      std::string traj_payload;
-      while (server.receiveTrajectory(traj_payload)) {
-        volasim_msgs::Trajectory traj_proto;
-        if (traj_proto.ParseFromString(traj_payload)) {
-          uint32_t drone_id  = traj_proto.header().drone_id();
-          auto     traj_data = volasim::overlay::fromProto(traj_proto);
-          sim.submitOverlay(volasim::topics::trajectory(drone_id),
-                            std::move(traj_data));
-        } else {
-          std::cerr << "[overlay] failed to parse trajectory proto ("
-                    << traj_payload.size() << " bytes)\n";
-        }
-      }
+      handleCommands();
+      handleViz();
     }
   });
   return sim.initSDL(appstate, argc, argv, args);

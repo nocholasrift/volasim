@@ -95,7 +95,8 @@ class VolasimROSWrapper {
     zmq_subscriber_.set(zmq::sockopt::rcvhwm, 10);
 
     zmq_publisher_ = zmq::socket_t(zmq_context_, zmq::socket_type::pub);
-    zmq_publisher_.bind("tcp://*:5557");
+    // The sim binds its command input; the bridge only connects.
+    zmq_publisher_.connect("tcp://localhost:5557");
   }
 
   ~VolasimROSWrapper() {}
@@ -143,9 +144,11 @@ class VolasimROSWrapper {
       return;
     }
 
-    zmq::message_t message(data.size());
-    memcpy(message.data(), data.data(), data.size());
-    zmq_publisher_.send(message, zmq::send_flags::none);
+    // /command flies drone 0, as the sim did with every command before
+    // commands were routed by topic.
+    static const std::string kTopic = "drone/0/cmd";
+    zmq_publisher_.send(zmq::buffer(kTopic), zmq::send_flags::sndmore);
+    zmq_publisher_.send(zmq::buffer(data), zmq::send_flags::none);
   }
 
   void timer_cb(const ros::TimerEvent&) {

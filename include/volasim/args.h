@@ -12,6 +12,11 @@
 inline constexpr double kMinPhysicsHz = 1e-3;
 inline constexpr double kMaxPhysicsHz = 1e6;
 
+// Bounds on --cmd-timeout, in milliseconds. It becomes a steady_clock duration
+// too, so it is kept well inside what one can hold.
+inline constexpr double kMinCmdTimeoutMs = 1.;
+inline constexpr double kMaxCmdTimeoutMs = 3.6e6;
+
 struct Args {
   std::string world_path{"./definitions/worlds/world_250_world.xml"};
 
@@ -24,19 +29,24 @@ struct Args {
   // draw poses blended between the last two physics steps rather than the
   // newest one as it stands
   bool interpolate{false};
+
+  // A drone that gets no command for this long has its motors cut, so a dead
+  // controller drops the drone instead of leaving it on its last command.
+  double cmd_timeout_ms{250.};
 };
 
-// Parses a rate flag's value and bounds-checks it. Shared by --physics-hz and
-// --sensor-hz so both reject the same degenerate inputs (non-numeric, trailing
-// junk, non-finite, out of range) with matching messages.
-inline double parseRate(const std::string& flag, const std::string& value,
-                        double min_hz, double max_hz) {
+// Parses a numeric flag's value and bounds-checks it, so every numeric flag
+// rejects the same degenerate inputs (non-numeric, trailing junk, non-finite,
+// out of range) with matching messages. `what` and `unit` only word the error.
+inline double parseBounded(const std::string& flag, const std::string& value,
+                           double min, double max, const char* what,
+                           const char* unit) {
   std::size_t consumed = 0;
-  double      rate     = 0.;
+  double      number   = 0.;
   bool        parsed   = true;
 
   try {
-    rate = std::stod(value, &consumed);
+    number = std::stod(value, &consumed);
   } catch (const std::exception&) {
     parsed = false;
   }
@@ -48,14 +58,20 @@ inline double parseRate(const std::string& flag, const std::string& value,
   }
 
   // isfinite first: NaN compares false against any bound
-  if (!std::isfinite(rate) || rate < min_hz || rate > max_hz) {
+  if (!std::isfinite(number) || number < min || number > max) {
     std::ostringstream err_msg;
-    err_msg << flag << " must be a finite rate between " << min_hz << " and "
-            << max_hz << " Hz, got '" << value << "'";
+    err_msg << flag << " must be a finite " << what << " between " << min
+            << " and " << max << " " << unit << ", got '" << value << "'";
     throw std::runtime_error(err_msg.str());
   }
 
-  return rate;
+  return number;
+}
+
+// Shared by --physics-hz and --sensor-hz.
+inline double parseRate(const std::string& flag, const std::string& value,
+                        double min_hz, double max_hz) {
+  return parseBounded(flag, value, min_hz, max_hz, "rate", "Hz");
 }
 
 inline Args parseArgs(int argc, char* argv[]) {
@@ -77,6 +93,13 @@ inline Args parseArgs(int argc, char* argv[]) {
       args.report_rates = true;
     } else if (arg == "--interpolate") {
       args.interpolate = true;
+    } else if (arg == "--cmd-timeout") {
+      if (i + 1 >= argc) {
+        throw std::runtime_error(arg + " requires a time in ms");
+      }
+      args.cmd_timeout_ms =
+          parseBounded("--cmd-timeout", argv[++i], kMinCmdTimeoutMs,
+                       kMaxCmdTimeoutMs, "timeout", "ms");
     }
   }
   return args;

@@ -9,6 +9,9 @@ add_executable(volasim_tests
   test_loop_pacer.cpp
   test_topics.cpp
   test_rate_gate.cpp
+  test_goal_board.cpp
+  test_command_watchdog.cpp
+  test_asset_root.cpp
   ${CMAKE_SOURCE_DIR}/src/simulation/world_buffer.cpp
 )
 

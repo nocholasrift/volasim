@@ -7,7 +7,9 @@
 #include <imgui_impl_sdl3.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
+#include <string>
 
 namespace volasim::gui {
 
@@ -31,6 +33,8 @@ constexpr float kSlideSeconds = 0.18F;
 
 // On-screen width a feed window opens at; it can be resized from there.
 constexpr float kFeedWidth = 400.F;
+
+constexpr float kRadToDeg = 180.F / 3.14159265F;
 
 // U+203A / U+2039, single guillemets for the pull tab's open and close arrows
 constexpr const char* kOpenArrow  = "\xE2\x80\xBA";
@@ -120,10 +124,11 @@ bool Gui::handleEvent(const SDL_Event& event) {
   }
 }
 
-void Gui::draw(const std::vector<Layer>& layers,
-               const std::vector<Feed>&  feeds) {
+std::optional<GoalRequest> Gui::draw(const std::vector<Layer>& layers,
+                                     const std::vector<Feed>&  feeds,
+                                     const std::vector<Drone>& drones) {
   if (!initialized_) {
-    return;
+    return std::nullopt;
   }
 
   ImGui_ImplOpenGL3_NewFrame();
@@ -136,10 +141,14 @@ void Gui::draw(const std::vector<Layer>& layers,
                                ImGuiDockNodeFlags_PassthruCentralNode);
 
   drawLayersPanel(layers, feeds);
+  // The command pane goes first so the feeds know where it ends.
+  const std::optional<GoalRequest> request = drawCommandPane(drones);
   drawFeedWindows(feeds);
+  drawStaleBanner(drones);
 
   ImGui::Render();
   ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+  return request;
 }
 
 void Gui::drawLayersPanel(const std::vector<Layer>& layers,
@@ -289,14 +298,15 @@ void Gui::drawFeedWindows(const std::vector<Feed>& feeds) {
     const float aspect =
         static_cast<float>(feed.height) / static_cast<float>(feed.width);
 
-    // First open stacks feeds down the right edge; after that ImGui remembers
-    // wherever the window was moved or docked.
+    // First open stacks feeds down the right edge, under the command pane;
+    // after that ImGui remembers wherever the window was moved or docked.
     const ImVec2 size(kFeedWidth,
                       (kFeedWidth * aspect) + ImGui::GetFrameHeight());
+    const float  top = std::max(viewport->WorkPos.y, command_pane_bottom_);
     ImGui::SetNextWindowSize(size, ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos(
         ImVec2(viewport->WorkPos.x + viewport->WorkSize.x - size.x - kMargin,
-               viewport->WorkPos.y + kMargin + slot * (size.y + kMargin)),
+               top + kMargin + slot * (size.y + kMargin)),
         ImGuiCond_FirstUseEver);
     ++slot;
 
@@ -329,6 +339,129 @@ void Gui::drawFeedWindows(const std::vector<Feed>& feeds) {
     }
     ImGui::End();
     ImGui::PopStyleVar();
+  }
+}
+
+void Gui::fillGoalFields(const Drone& drone) {
+  goal_position_ = drone.position;
+  goal_yaw_deg_  = drone.yaw * kRadToDeg;
+}
+
+std::optional<GoalRequest> Gui::drawCommandPane(
+    const std::vector<Drone>& drones) {
+  command_pane_bottom_ = 0.F;
+  if (drones.empty()) {
+    return std::nullopt;
+  }
+
+  auto find = [&drones](std::uint32_t id) -> const Drone* {
+    const auto it = std::find_if(drones.begin(), drones.end(),
+                                 [id](const Drone& d) { return d.id == id; });
+    return it != drones.end() ? &*it : nullptr;
+  };
+
+  const Drone* drone = selected_drone_ ? find(*selected_drone_) : nullptr;
+  if (drone == nullptr) {
+    drone           = &drones.front();
+    selected_drone_ = drone->id;
+    fillGoalFields(*drone);
+  }
+
+  const ImGuiViewport* viewport = ImGui::GetMainViewport();
+  // Top right: the layers bar slides out over the left edge, and the bottom
+  // edge is where feeds end up once several are open.
+  ImGui::SetNextWindowPos(
+      ImVec2(viewport->WorkPos.x + viewport->WorkSize.x - kMargin,
+             viewport->WorkPos.y + kMargin),
+      ImGuiCond_FirstUseEver, ImVec2(1.F, 0.F));
+
+  std::optional<GoalRequest> request;
+  if (ImGui::Begin("Command", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    command_pane_bottom_ = ImGui::GetWindowPos().y + ImGui::GetWindowSize().y;
+
+    if (drones.size() > 1 && ImGui::BeginCombo("Drone", drone->name)) {
+      for (const Drone& option : drones) {
+        if (ImGui::Selectable(option.name, option.id == drone->id)) {
+          drone           = &option;
+          selected_drone_ = option.id;
+          fillGoalFields(option);
+        }
+      }
+      ImGui::EndCombo();
+    }
+
+    bool submit =
+        ImGui::InputFloat3("Position (m)", goal_position_.data(), "%.2f",
+                           ImGuiInputTextFlags_EnterReturnsTrue);
+    submit |= ImGui::InputFloat("Yaw (deg)", &goal_yaw_deg_, 0.F, 0.F, "%.1f",
+                                ImGuiInputTextFlags_EnterReturnsTrue);
+    submit |= ImGui::Button("Go");
+    ImGui::SameLine();
+    if (ImGui::Button("Current pose")) {
+      fillGoalFields(*drone);
+    }
+    if (ImGui::IsItemHovered()) {
+      ImGui::SetTooltip("Fill the fields from where %s is now", drone->name);
+    }
+
+    ImGui::Separator();
+    if (drone->has_goal) {
+      ImGui::Text("Goal %llu: (%.2f, %.2f, %.2f), yaw %.1f deg",
+                  static_cast<unsigned long long>(drone->goal_seq),
+                  drone->goal[0], drone->goal[1], drone->goal[2],
+                  drone->goal[3] * kRadToDeg);
+    } else {
+      ImGui::TextDisabled("No goal yet");
+    }
+
+    if (drone->stale) {
+      ImGui::TextColored(ImVec4(1.F, 0.35F, 0.3F, 1.F),
+                         "No controller: motors off");
+    } else {
+      ImGui::TextColored(ImVec4(0.4F, 0.85F, 0.45F, 1.F),
+                         "Controller connected");
+    }
+
+    if (submit) {
+      request = GoalRequest{drone->id, goal_position_[0], goal_position_[1],
+                            goal_position_[2], goal_yaw_deg_ / kRadToDeg};
+    }
+  }
+  ImGui::End();
+
+  return request;
+}
+
+// Drawn on the foreground list rather than in a window, so it shows even with
+// the command pane collapsed or hidden: a drone dropping out of the air is the
+// moment this needs to be seen.
+void Gui::drawStaleBanner(const std::vector<Drone>& drones) {
+  const ImGuiViewport* viewport = ImGui::GetMainViewport();
+  ImDrawList*          draw     = ImGui::GetForegroundDrawList();
+
+  const ImVec2 padding(10.F, 5.F);
+  float        top = viewport->WorkPos.y + kMargin;
+
+  for (const Drone& drone : drones) {
+    if (!drone.stale) {
+      continue;
+    }
+
+    const std::string text =
+        std::string(drone.name) + ": no controller, motors off";
+    const ImVec2 size = ImGui::CalcTextSize(text.c_str());
+
+    const ImVec2 p_min(viewport->WorkPos.x +
+                           ((viewport->WorkSize.x - size.x) * 0.5F) - padding.x,
+                       top);
+    const ImVec2 p_max(p_min.x + size.x + (2.F * padding.x),
+                       top + size.y + (2.F * padding.y));
+
+    draw->AddRectFilled(p_min, p_max, IM_COL32(170, 35, 30, 230), 6.F);
+    draw->AddText(ImVec2(p_min.x + padding.x, p_min.y + padding.y),
+                  IM_COL32_WHITE, text.c_str());
+
+    top = p_max.y + 4.F;
   }
 }
 

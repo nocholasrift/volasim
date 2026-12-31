@@ -67,11 +67,64 @@ MUTATIONS = [
         "",
     ),
     (
-        "physics rate bounds",
+        "numeric flag bounds",
         "include/volasim/args.h",
-        "      if (!std::isfinite(args.physics_hz) || args.physics_hz < kMinPhysicsHz ||\n"
-        "          args.physics_hz > kMaxPhysicsHz) {",
-        "      if (args.physics_hz <= 0.) {",
+        "  if (!std::isfinite(number) || number < min || number > max) {",
+        "  if (number <= 0.) {",
+    ),
+    (
+        "command timeout lower bound",
+        "include/volasim/args.h",
+        "inline constexpr double kMinCmdTimeoutMs = 1.;",
+        "inline constexpr double kMinCmdTimeoutMs = 0.;",
+    ),
+    (
+        "topic parse rejects ids with trailing junk",
+        "include/volasim/comms/interface.h",
+        "  if (error != std::errc() || ptr != end) {",
+        "  if (error != std::errc()) {",
+    ),
+    (
+        "an empty VOLASIM_SIM_HOST means ipc",
+        "include/volasim/comms/interface.h",
+        "  if (host == nullptr || *host == '\\0') {",
+        "  if (host == nullptr) {",
+    ),
+    (
+        "a working directory with definitions/ wins",
+        "include/volasim/asset_root.h",
+        '  if (std::filesystem::is_directory(cwd / "definitions")) {\n    return std::nullopt;\n  }\n',
+        "",
+    ),
+    (
+        "a relative world is kept findable after moving",
+        "include/volasim/asset_root.h",
+        "  if (path.is_relative() && std::filesystem::exists(cwd / path)) {",
+        "  if (false) {",
+    ),
+    (
+        "goal seq advances per goal",
+        "include/volasim/simulation/goal_board.h",
+        "    ++goal.seq;",
+        "    goal.seq = 1;",
+    ),
+    (
+        "changed goals are reported once",
+        "include/volasim/simulation/goal_board.h",
+        "    changed_.clear();",
+        "    // changed_.clear();",
+    ),
+    (
+        "silence makes a drone stale",
+        "include/volasim/simulation/command_watchdog.h",
+        "          !drone.last_command || now - *drone.last_command > timeout_;",
+        "          !drone.last_command;",
+    ),
+    (
+        "watchdog reports each transition once",
+        "include/volasim/simulation/command_watchdog.h",
+        "      if (stale != drone.stale) {",
+        "      if (true) {",
     ),
 ]
 
@@ -85,6 +138,10 @@ SOURCES = [
     "tests/test_transform.cpp",
     "tests/test_world_buffer.cpp",
     "tests/test_loop_pacer.cpp",
+    "tests/test_topics.cpp",
+    "tests/test_goal_board.cpp",
+    "tests/test_command_watchdog.cpp",
+    "tests/test_asset_root.cpp",
     "src/simulation/world_buffer.cpp",
 ]
 

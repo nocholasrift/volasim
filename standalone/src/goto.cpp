@@ -1,0 +1,187 @@
+// volasim-goto: the default planner. It turns each goal the sim publishes into
+// a min-jerk trajectory straight there, and sends it to the controller and to
+// the sim's viz socket. It does no obstacle avoidance; swap in a real planner
+// for that, which plugs in the same way.
+
+#include "minjerk_generator.h"
+#include "types.h"
+#include "zmq_topic.h"
+
+#include <volasim/comms/frames.h>
+#include <volasim/comms/interface.h>
+#include <volasim_msgs/DroneState.pb.h>
+#include <volasim_msgs/Goal.pb.h>
+#include <volasim_msgs/Trajectory.pb.h>
+
+#include <blackbox/blackbox.h>
+#include <Eigen/Core>
+#include <zmq.hpp>
+
+#include <atomic>
+#include <csignal>
+#include <cstdint>
+#include <cstdlib>
+#include <iostream>
+#include <optional>
+#include <stdexcept>
+#include <string>
+
+namespace {
+
+// How long each trajectory takes, start to finish.
+constexpr double kDurationS = 2.0;
+
+std::atomic_bool g_running{true};
+
+void onSignal(int /*signal*/) {
+  g_running = false;
+}
+
+void setVec3(volasim_msgs::TrajectoryPoint::Vec3* out,
+             const Eigen::Vector3d&               v) {
+  out->set_x(v.x());
+  out->set_y(v.y());
+  out->set_z(v.z());
+}
+
+volasim_msgs::Trajectory toProto(const vola::trajectory_t& traj,
+                                 std::uint32_t             drone_id) {
+  volasim_msgs::Trajectory msg;
+  volasim_msgs::Header*    header = msg.mutable_header();
+  header->set_stamp_ns(blackbox::nowNs());
+  header->set_drone_id(drone_id);
+  header->set_frame_id(volasim::frames::odom(drone_id));
+
+  for (const vola::state_t& state : traj.states) {
+    volasim_msgs::TrajectoryPoint* point = msg.add_points();
+    setVec3(point->mutable_pos(), state.pos);
+    setVec3(point->mutable_vel(), state.vel);
+    setVec3(point->mutable_acc(), state.acc);
+    setVec3(point->mutable_jerk(), state.jerk);
+    point->set_yaw(state.yaw);
+    point->set_yaw_dot(state.yaw_rate);
+    point->set_time(state.time);
+  }
+  return msg;
+}
+
+[[noreturn]] void usage(const std::string& error) {
+  std::cerr << "volasim-goto: " << error << "\n"
+            << "usage: volasim-goto [--drone-id N]\n";
+  std::exit(2);
+}
+
+std::uint32_t parseDroneId(int argc, char* argv[]) {
+  std::uint32_t drone_id = 0;
+  for (int i = 1; i < argc; ++i) {
+    const std::string arg = argv[i];
+    if (arg != "--drone-id") {
+      usage("unknown option " + arg);
+    }
+    if (i + 1 >= argc) {
+      usage(arg + " needs a value");
+    }
+
+    const std::string value = argv[++i];
+    try {
+      std::size_t consumed = 0;
+      const long  id       = std::stol(value, &consumed);
+      if (consumed != value.size() || id < 0) {
+        throw std::invalid_argument(value);
+      }
+      drone_id = static_cast<std::uint32_t>(id);
+    } catch (const std::exception&) {
+      usage("--drone-id expects a non-negative integer, got '" + value + "'");
+    }
+  }
+  return drone_id;
+}
+
+}  // namespace
+
+int main(int argc, char* argv[]) {
+  using volasim::endpoints::connectAddress;
+  using volasim::endpoints::Socket;
+
+  const std::uint32_t drone_id = parseDroneId(argc, argv);
+
+  blackbox::init("volasim-goto");
+  std::signal(SIGINT, onSignal);
+  std::signal(SIGTERM, onSignal);
+
+  zmq::context_t ctx(1);
+
+  // This drone's state and goals.
+  zmq::socket_t sim_sub(ctx, zmq::socket_type::sub);
+  sim_sub.connect(connectAddress(Socket::kState));
+  sim_sub.set(zmq::sockopt::subscribe, volasim::topics::drone(drone_id) + "/");
+  sim_sub.set(zmq::sockopt::rcvtimeo, 100);
+
+  // One socket feeds both the controller and the sim's overlay.
+  blackbox::Publisher traj_pub(ctx, volasim::topics::trajectory(drone_id),
+                               blackbox::Publisher::Framing::TopicAndPayload);
+  traj_pub.connect(connectAddress(Socket::kControl));
+  traj_pub.connect(connectAddress(Socket::kViz));
+
+  BLACKBOX_INFO << "planning min-jerk trajectories to drone " << drone_id
+                << "'s goals";
+
+  MinJerkGenerator               generator;
+  std::optional<Eigen::Vector3d> position;
+  // The sim re-sends its current goal periodically, so a goal is planned only
+  // when its seq changes.
+  std::uint64_t last_goal_seq = 0;
+
+  std::string    topic;
+  zmq::message_t payload;
+  while (g_running.load()) {
+    if (!receiveTopicAndPayload(sim_sub, topic, payload)) {
+      continue;
+    }
+
+    const auto parsed = volasim::topics::parse(topic);
+    if (!parsed) {
+      continue;
+    }
+
+    if (parsed->stream == "state") {
+      volasim_msgs::DroneState state;
+      if (state.ParseFromArray(payload.data(),
+                               static_cast<int>(payload.size()))) {
+        const auto& p = state.odom().position();
+        position      = Eigen::Vector3d(p.x(), p.y(), p.z());
+      }
+      continue;
+    }
+
+    if (parsed->stream != "goal") {
+      continue;
+    }
+
+    volasim_msgs::Goal goal;
+    // Left unacknowledged until there is a position to plan from; the sim
+    // re-sends the goal, so it is picked up then.
+    if (!goal.ParseFromArray(payload.data(),
+                             static_cast<int>(payload.size())) ||
+        goal.seq() == last_goal_seq || !position) {
+      continue;
+    }
+    last_goal_seq = goal.seq();
+
+    const Eigen::Vector3d target(goal.position().x(), goal.position().y(),
+                                 goal.position().z());
+    vola::trajectory_t    traj =
+        generator.get_trajectory(*position, target, kDurationS);
+    // The generator plans position only, so the goal's yaw is held throughout.
+    for (vola::state_t& state : traj.states) {
+      state.yaw = goal.yaw();
+    }
+
+    traj_pub.send(toProto(traj, drone_id));
+    BLACKBOX_INFO << "goal " << goal.seq() << ": min-jerk trajectory to "
+                  << target.transpose() << ", yaw " << goal.yaw();
+  }
+
+  blackbox::shutdown();
+  return 0;
+}

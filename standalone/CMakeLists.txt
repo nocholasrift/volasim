@@ -11,29 +11,47 @@ else()
 endif()
 FetchContent_MakeAvailable(blackbox)
 
-add_executable(lee_control_zmq
-  src/lee_control_zmq.cpp
+# Tracks whatever trajectory a planner sends it.
+add_executable(lee-control
+  src/lee_control.cpp
 )
-target_include_directories(lee_control_zmq PRIVATE
+target_include_directories(lee-control PRIVATE
   include
   ${CMAKE_SOURCE_DIR}/include
 )
-target_link_libraries(lee_control_zmq
+target_link_libraries(lee-control
   PRIVATE
   vola_controller
   cppzmq-static
   volasim_msgs
   blackbox::blackbox
 )
-target_compile_features(lee_control_zmq PRIVATE cxx_std_17)
+target_compile_features(lee-control PRIVATE cxx_std_17)
 
-add_executable(send_position
-  src/send_position.cpp
+# The default planner: a min-jerk trajectory straight to each goal.
+add_executable(goto
+  src/goto.cpp
 )
-target_include_directories(send_position PRIVATE ${CMAKE_SOURCE_DIR}/include)
-target_link_libraries(send_position
+target_include_directories(goto PRIVATE
+  include
+  ${CMAKE_SOURCE_DIR}/include
+)
+target_link_libraries(goto
+  PRIVATE
+  vola_controller
+  cppzmq-static
+  volasim_msgs
+  blackbox::blackbox
+)
+target_compile_features(goto PRIVATE cxx_std_17)
+
+add_executable(send-goal
+  src/send_goal.cpp
+)
+target_include_directories(send-goal PRIVATE ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(send-goal
   PRIVATE
   cppzmq-static
   volasim_msgs
 )
-target_compile_features(send_position PRIVATE cxx_std_17)
+target_compile_features(send-goal PRIVATE cxx_std_17)
