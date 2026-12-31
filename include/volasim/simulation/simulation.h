@@ -170,7 +170,7 @@ class Simulation {
   // Commands and goals for an unknown drone are dropped, with one warning each.
   std::set<uint32_t> warned_unknown_drones_;
 
-  GoalBoard goals_{GoalBoard::firstSeqFromClock()};
+  GoalBoard goals_;
 
   EventDispatcher&  event_handler_;
   PhysicsInterface& physics_interface_;

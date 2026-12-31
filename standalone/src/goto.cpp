@@ -18,6 +18,7 @@
 #include <Eigen/Core>
 #include <zmq.hpp>
 
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <csignal>
@@ -142,8 +143,9 @@ int main(int argc, char* argv[]) {
   MinJerkGenerator    generator;
   std::optional<Pose> pose;
   // The sim re-sends its current goal periodically, so a goal is planned only
-  // when its seq changes.
-  std::uint64_t last_goal_seq = 0;
+  // when it differs from the last one planned for. A re-send carries the same
+  // floats, so comparing them exactly is enough.
+  std::optional<std::array<float, 4>> last_goal;
 
   std::string    topic;
   zmq::message_t payload;
@@ -171,14 +173,19 @@ int main(int argc, char* argv[]) {
     }
 
     volasim_msgs::Goal goal;
-    // Left unacknowledged until there is a position to plan from; the sim
-    // re-sends the goal, so it is picked up then.
     if (!goal.ParseFromArray(payload.data(),
-                             static_cast<int>(payload.size())) ||
-        goal.seq() == last_goal_seq || !pose) {
+                             static_cast<int>(payload.size()))) {
       continue;
     }
-    last_goal_seq = goal.seq();
+    const std::array<float, 4> requested{goal.position().x(),
+                                         goal.position().y(),
+                                         goal.position().z(), goal.yaw()};
+    // Left unplanned until there is a position to plan from; the sim re-sends
+    // the goal, so it is picked up then.
+    if (requested == last_goal || !pose) {
+      continue;
+    }
+    last_goal = requested;
 
     const Eigen::Vector3d target(goal.position().x(), goal.position().y(),
                                  goal.position().z());
@@ -198,8 +205,8 @@ int main(int argc, char* argv[]) {
     }
 
     traj_pub.send(toProto(traj, drone_id));
-    BLACKBOX_INFO << "goal " << goal.seq() << ": min-jerk trajectory to "
-                  << target.transpose() << ", yaw " << goal.yaw();
+    BLACKBOX_INFO << "new goal: min-jerk trajectory to " << target.transpose()
+                  << ", yaw " << goal.yaw();
   }
 
   blackbox::shutdown();

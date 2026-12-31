@@ -60,7 +60,6 @@ void publishGoal(const DroneGoal& goal) {
   position->set_y(goal.pose.y);
   position->set_z(goal.pose.z);
   msg.set_yaw(goal.pose.yaw);
-  msg.set_seq(goal.seq);
 
   std::string bytes;
   if (!msg.SerializeToString(&bytes)) {
@@ -111,7 +110,6 @@ void handleCommands() {
                   << parsed->drone_id << "\n";
         continue;
       }
-      // The request's seq is ignored: the sim assigns it.
       sim.requestGoal(parsed->drone_id,
                       {goal.position().x(), goal.position().y(),
                        goal.position().z(), goal.yaw()});

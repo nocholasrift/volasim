@@ -103,16 +103,10 @@ MUTATIONS = [
         "  if (false) {",
     ),
     (
-        "goal seq advances per goal",
+        "a new goal replaces the current one",
         "include/volasim/simulation/goal_board.h",
-        "    goal.seq        = goal.seq == 0 ? first_seq_ : goal.seq + 1;",
-        "    goal.seq        = first_seq_;",
-    ),
-    (
-        "a drone's first goal gets the board's first seq",
-        "include/volasim/simulation/goal_board.h",
-        "    goal.seq        = goal.seq == 0 ? first_seq_ : goal.seq + 1;",
-        "    goal.seq        = goal.seq + 1;",
+        "    goals_[drone_id] = {drone_id, pose};",
+        "    goals_.try_emplace(drone_id, DroneGoal{drone_id, pose});",
     ),
     (
         "a goal with any non-finite field is refused",

@@ -406,10 +406,8 @@ std::optional<GoalRequest> Gui::drawCommandPane(
 
     ImGui::Separator();
     if (drone->has_goal) {
-      ImGui::Text("Goal %llu: (%.2f, %.2f, %.2f), yaw %.1f deg",
-                  static_cast<unsigned long long>(drone->goal_seq),
-                  drone->goal[0], drone->goal[1], drone->goal[2],
-                  drone->goal[3] * kRadToDeg);
+      ImGui::Text("Goal: (%.2f, %.2f, %.2f), yaw %.1f deg", drone->goal[0],
+                  drone->goal[1], drone->goal[2], drone->goal[3] * kRadToDeg);
     } else {
       ImGui::TextDisabled("No goal yet");
     }

@@ -507,7 +507,6 @@ void Simulation::collectGuiItems(const WorldSnapshot& poses) {
     if (const std::optional<DroneGoal> goal = goals_.current(sb.vehicle_id)) {
       drone.has_goal = true;
       drone.goal = {goal->pose.x, goal->pose.y, goal->pose.z, goal->pose.yaw};
-      drone.goal_seq = goal->seq;
     }
 
     gui_drones_.push_back(drone);

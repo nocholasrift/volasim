@@ -158,7 +158,7 @@ Nodes that send connect a PUB socket; nodes that receive connect a SUB.
 
 These addresses, ports and topics are fixed: none will change or be removed, so it is safe to hard-code them. New sockets or topics may be added, on new ports.
 
-- **Goals:** the sim owns each drone's current goal, set from the Command pane or a `goal` request. It publishes the goal with a sequence number and re-sends it about once a second, so a node started mid-run still gets it; act on a goal only when its `seq` changes. A restarted sim never reuses an earlier run's `seq`, so a node can outlive the sim. Only planners act on goals; the controller just tracks the trajectory it is sent.
+- **Goals:** the sim owns each drone's current goal, set from the Command pane or a `goal` request. It re-sends the goal about once a second, so a node started mid-run still gets it. A re-send is the same goal, so act on a goal only when its position or yaw differs from the one you have; sending a drone the goal it already has does nothing. Only planners act on goals; the controller just tracks the trajectory it is sent.
 - **Commands stop, motors stop:** a drone that gets no `cmd` for `--cmd-timeout` (250 ms by default) has its motors cut and drops. The sim window shows a red "no controller, motors off" banner, and the console logs each cutoff and recovery. A controller that commands slower than the timeout will see its drone drop between commands, so raise the timeout rather than doing that. A controller with nothing to fly yet should send zero thrust, which keeps it counted as connected.
 - **volasim's own nodes in containers or on another host:** set `VOLASIM_SIM_HOST` and they connect over TCP instead of IPC. A node of your own picks its address however it likes.
 

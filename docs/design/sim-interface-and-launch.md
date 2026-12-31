@@ -93,7 +93,7 @@ message Goal {
   Header            header   = 1;  // header.drone_id is ignored; the topic decides
   Odometry.Position position = 2;  // world frame, metres
   float             yaw      = 3;  // world frame, radians
-  uint64            seq      = 4;  // assigned by the sim; a resend keeps its seq
+  reserved 4;                      // was seq; see §9
 }
 ```
 
@@ -120,11 +120,12 @@ message Goal {
 
 **Goals** (`drone/<id>/goal`)
 - The sim is the single source of goals. The GUI pane, or any node sending
-  `drone/<id>/goal` to the cmd socket, sets the goal. The sim assigns the next
-  `seq` and publishes it on the state socket.
-- The current goal is re-sent periodically with the same `seq`. ZMQ PUB/SUB has
-  no latching, so without this a node restarted mid-run (the rebuilt-planner
-  case) would never see the goal. Consumers act only when `seq` changes.
+  `drone/<id>/goal` to the cmd socket, sets the goal. The sim publishes it on
+  the state socket.
+- The current goal is re-sent periodically. ZMQ PUB/SUB has no latching, so
+  without this a node restarted mid-run (the rebuilt-planner case) would never
+  see the goal. A re-send carries the same values, so consumers act only when
+  the goal differs from the one they have.
 - Exactly one node should act on goals: the planner if there is one, otherwise
   the controller. That is set by how the nodes are launched (§3), not by the sim.
 
@@ -257,7 +258,7 @@ A docked ImGui window, "Command", next to the existing Layers panel.
 - **Drone:** a combo box of drone names from the world, hidden when there is one.
 - **Goal:** fields for x, y, z (m) and yaw (deg), pre-filled with the drone's
   current pose when the pane opens or the drone changes. **Go** (or Enter) sends it.
-- **Readout:** the current goal and its `seq`, and per drone either
+- **Readout:** the current goal, and per drone either
   "controller connected" or "no controller: motors off" in red.
 - **Stale banner:** while any drone is stale, a red line at the top of the
   viewport ("drone1: no controller, motors off"). It stays visible with the pane
@@ -268,7 +269,7 @@ proper land needs a mode message the contract doesn't have yet.
 
 Threading: the GUI runs on the render thread and ZMQ sockets aren't thread-safe,
 so the pane calls `Simulation::requestGoal(drone_id, goal)`, which queues it under
-a mutex. The comms thread drains the queue, assigns `seq`, and publishes. Goal
+a mutex. The comms thread drains the queue and publishes. Goal
 requests arriving on the cmd socket take the same path, so the GUI and scripts
 can't disagree about the current goal. The command age the readout and banner
 use is the per-drone timestamp the timeout already keeps; nothing new crosses
@@ -281,7 +282,7 @@ Estimates assume I'm doing the work with you reviewing.
 | # | Work | Repos | Size |
 |---|---|---|---|
 | 1 | `Goal.proto`, `interface.h` (moved from `topics.h`), `Thrust` docs | volasim-msgs | ~1 h |
-| 2 | Sim binds cmd/viz; per-drone command routing; goal state with periodic resend; goal requests on cmd; `--cmd-timeout` with stale/recovered console lines; unit tests for topic parsing, routing, goal `seq` and the timeout, plus matching mutation checks | volasim | ~½ day |
+| 2 | Sim binds cmd/viz; per-drone command routing; goal state with periodic resend; goal requests on cmd; `--cmd-timeout` with stale/recovered console lines; unit tests for topic parsing, routing, goals and the timeout, plus matching mutation checks | volasim | ~½ day |
 | 3 | `lee_control_zmq` modes, `send_position`, both bridges | volasim | ~3 h |
 | 4 | rfn3d `planner_zmq`; recorder goal topic and `--traj-endpoint` | rfn3d, volasim-recorder | ~2 h |
 | 5 | Command pane and stale banner | volasim | ~2 h |
@@ -379,6 +380,12 @@ the planner. Revision 2:
   is the contract for other projects, as Jupyter's messaging spec or an MQTT
   broker's topic list is; rfn3d keeps its own few address and topic strings.
   The header is volasim's own copy for its sim, nodes and tests.
+- **`Goal` has no `seq`.** A goal is a value: the sim re-sends the current one,
+  and a consumer acts when position or yaw differs from the goal it has. The
+  seq only told a re-send from a new goal, which the values already do, and it
+  made a restarted sim's numbering a problem (clock seeding, and a backward
+  clock jump could still reuse one). The cost: sending the exact goal the
+  drone already has is a no-op. Field 4 is reserved.
 - **This is the no-ROS path.** With ROS, the bridge is the hook-in, and none
   of the Procfile setup applies.
 - **The sim finds its own assets.** The build copies `definitions/` next to
@@ -389,6 +396,6 @@ the planner. Revision 2:
 
 Known gap: restarting only the controller mid-flight drops the drone, and it
 stays down until a new goal. The new controller starts with no trajectory, and
-`volasim-goto` plans only when the goal's `seq` changes. rfn3d replans
+`volasim-goto` plans only when the goal changes. rfn3d replans
 continuously, so it recovers by itself.
 

@@ -52,7 +52,6 @@ struct Drone {
 
   bool                 has_goal{false};
   std::array<float, 4> goal{};  // x, y, z, yaw
-  std::uint64_t        goal_seq{0};
 };
 
 // A goal the user asked for, for the sim to make current.
