@@ -48,7 +48,10 @@ target_compile_features(goto PRIVATE cxx_std_17)
 add_executable(send-goal
   src/send_goal.cpp
 )
-target_include_directories(send-goal PRIVATE ${CMAKE_SOURCE_DIR}/include)
+target_include_directories(send-goal PRIVATE
+  include
+  ${CMAKE_SOURCE_DIR}/include
+)
 target_link_libraries(send-goal
   PRIVATE
   cppzmq-static

@@ -1,4 +1,5 @@
 #include "lee_control.h"
+#include "drone_id.h"
 #include "zmq_topic.h"
 
 #include <volasim/comms/frames.h>
@@ -12,6 +13,7 @@
 #include <csignal>
 #include <cstdlib>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -447,17 +449,13 @@ std::uint32_t parseDroneId(int argc, char* argv[]) {
       usage(arg + " needs a value");
     }
 
-    const std::string value = argv[++i];
-    try {
-      std::size_t consumed = 0;
-      const long  id       = std::stol(value, &consumed);
-      if (consumed != value.size() || id < 0) {
-        throw std::invalid_argument(value);
-      }
-      drone_id = static_cast<std::uint32_t>(id);
-    } catch (const std::exception&) {
-      usage("--drone-id expects a non-negative integer, got '" + value + "'");
+    const std::string                  value = argv[++i];
+    const std::optional<std::uint32_t> id    = volasim::parseDroneId(value);
+    if (!id) {
+      usage("--drone-id expects a drone id (0 to 4294967295), got '" + value +
+            "'");
     }
+    drone_id = *id;
   }
   return drone_id;
 }

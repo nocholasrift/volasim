@@ -105,8 +105,28 @@ MUTATIONS = [
     (
         "goal seq advances per goal",
         "include/volasim/simulation/goal_board.h",
-        "    ++goal.seq;",
-        "    goal.seq = 1;",
+        "    goal.seq        = goal.seq == 0 ? first_seq_ : goal.seq + 1;",
+        "    goal.seq        = first_seq_;",
+    ),
+    (
+        "a drone's first goal gets the board's first seq",
+        "include/volasim/simulation/goal_board.h",
+        "    goal.seq        = goal.seq == 0 ? first_seq_ : goal.seq + 1;",
+        "    goal.seq        = goal.seq + 1;",
+    ),
+    (
+        "a goal with any non-finite field is refused",
+        "include/volasim/simulation/goal_board.h",
+        "  return std::isfinite(pose.x) && std::isfinite(pose.y) &&\n"
+        "         std::isfinite(pose.z) && std::isfinite(pose.yaw);",
+        "  return std::isfinite(pose.x) && std::isfinite(pose.y) &&\n"
+        "         std::isfinite(pose.z);",
+    ),
+    (
+        "a drone id must be all digits",
+        "standalone/include/drone_id.h",
+        "error != std::errc{} || ptr != end",
+        "error != std::errc{}",
     ),
     (
         "changed goals are reported once",
@@ -142,6 +162,7 @@ SOURCES = [
     "tests/test_goal_board.cpp",
     "tests/test_command_watchdog.cpp",
     "tests/test_asset_root.cpp",
+    "tests/test_drone_id.cpp",
     "src/simulation/world_buffer.cpp",
 ]
 

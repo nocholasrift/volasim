@@ -12,12 +12,15 @@ add_executable(volasim_tests
   test_goal_board.cpp
   test_command_watchdog.cpp
   test_asset_root.cpp
+  test_drone_id.cpp
   ${CMAKE_SOURCE_DIR}/src/simulation/world_buffer.cpp
 )
 
 target_include_directories(volasim_tests PRIVATE
   ${CMAKE_SOURCE_DIR}/include
   ${CMAKE_SOURCE_DIR}/third_party/doctest
+  # drone_id.h only, which is header-only
+  ${CMAKE_SOURCE_DIR}/standalone/include
 )
 
 if(TARGET glm::glm)

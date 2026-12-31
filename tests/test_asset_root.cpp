@@ -74,3 +74,16 @@ TEST_CASE("a world named relative to the working directory survives the move") {
 
   CHECK(volasim::resolveWorldPath("/abs/world.xml", cwd) == "/abs/world.xml");
 }
+
+TEST_CASE("a world reached through a symlink and .. still resolves") {
+  const ScratchDir dir("world_symlink");
+  const fs::path   cwd = dir.make("mine");
+  dir.make("target/sub");
+  std::ofstream(dir.root / "target" / "w.xml") << "<world/>";
+  fs::create_directory_symlink(dir.root / "target" / "sub", cwd / "link");
+
+  // link/.. is target/, not mine/: the path has to reach the same file
+  const std::string resolved = volasim::resolveWorldPath("link/../w.xml", cwd);
+  CHECK(fs::exists(resolved));
+  CHECK(fs::equivalent(resolved, dir.root / "target" / "w.xml"));
+}

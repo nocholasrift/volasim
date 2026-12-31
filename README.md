@@ -52,7 +52,7 @@ volasim renders a physics-driven world in OpenGL and streams the vehicle's state
 
 ### Prerequisites
 
-- CMake ≥ 3.16 and a C++17 compiler
+- CMake ≥ 3.20 and a C++17 compiler
 - [vcpkg](https://github.com/microsoft/vcpkg) (supplies protobuf, abseil, glm, and eigen)
 - OpenGL + GLUT
   - **Ubuntu:** `sudo apt install freeglut3-dev libgl1-mesa-dev libglu1-mesa-dev libasound2-dev libudev-dev`
@@ -72,17 +72,18 @@ cmake --build build -j
 
 ### Fly (standalone, no ROS)
 
-The build writes `build/setup.sh`, which puts its executables on your `PATH` under a `volasim-` prefix (`lee-control` becomes `volasim-lee-control`), so they don't clash with another project's. Source it once, e.g. from your shell profile:
-
-```bash
-echo "source $PWD/build/setup.sh" >> ~/.zshrc   # or ~/.bashrc
-```
-
-The [`Procfile`](Procfile) in the repo root then starts the sim, the Lee controller and a min-jerk planner, all by name. Run it with any Procfile runner:
+The build writes `build/setup.sh`, which puts its executables on your `PATH` under a `volasim-` prefix (`lee-control` becomes `volasim-lee-control`), so they don't clash with another project's. The [`Procfile`](Procfile) in the repo root starts the sim, the Lee controller and a min-jerk planner, all by name. Run it with any Procfile runner:
 
 ```bash
 brew install overmind          # or: pip install honcho, or hivemind
+source build/setup.sh
 overmind start
+```
+
+To skip the `source` in every new shell, add it to your shell profile:
+
+```bash
+echo "source $PWD/build/setup.sh" >> ~/.zshrc   # or ~/.bashrc
 ```
 
 Set a goal in the sim window's **Command** pane. [overmind](https://github.com/DarthSim/overmind) puts every process in one pane, and `overmind restart planner` restarts just one after a rebuild. [hivemind](https://github.com/DarthSim/hivemind) and [honcho](https://github.com/nickstenning/honcho) read the same file, but only start and stop everything together.
@@ -157,7 +158,7 @@ Nodes that send connect a PUB socket; nodes that receive connect a SUB.
 
 These addresses, ports and topics are fixed: none will change or be removed, so it is safe to hard-code them. New sockets or topics may be added, on new ports.
 
-- **Goals:** the sim owns each drone's current goal, set from the Command pane or a `goal` request. It publishes the goal with a sequence number and re-sends it about once a second, so a node started mid-run still gets it; act on a goal only when its `seq` changes. Only planners act on goals; the controller just tracks the trajectory it is sent.
+- **Goals:** the sim owns each drone's current goal, set from the Command pane or a `goal` request. It publishes the goal with a sequence number and re-sends it about once a second, so a node started mid-run still gets it; act on a goal only when its `seq` changes. A restarted sim never reuses an earlier run's `seq`, so a node can outlive the sim. Only planners act on goals; the controller just tracks the trajectory it is sent.
 - **Commands stop, motors stop:** a drone that gets no `cmd` for `--cmd-timeout` (250 ms by default) has its motors cut and drops. The sim window shows a red "no controller, motors off" banner, and the console logs each cutoff and recovery. A controller that commands slower than the timeout will see its drone drop between commands, so raise the timeout rather than doing that. A controller with nothing to fly yet should send zero thrust, which keeps it counted as connected.
 - **volasim's own nodes in containers or on another host:** set `VOLASIM_SIM_HOST` and they connect over TCP instead of IPC. A node of your own picks its address however it likes.
 

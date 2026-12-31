@@ -1,6 +1,8 @@
 // Sends a goal request to the sim, as the GUI's command pane does. For scripts;
 // the pane is the everyday way to set a goal.
 
+#include "drone_id.h"
+
 #include <volasim/comms/interface.h>
 #include <volasim_msgs/Goal.pb.h>
 #include <zmq.hpp>
@@ -8,6 +10,7 @@
 #include <chrono>
 #include <cmath>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -43,7 +46,12 @@ int main(int argc, char* argv[]) {
         if (i + 1 >= argc) {
           usage();
         }
-        drone_id = static_cast<std::uint32_t>(std::stoul(argv[++i]));
+        const std::optional<std::uint32_t> id =
+            volasim::parseDroneId(argv[++i]);
+        if (!id) {
+          usage();
+        }
+        drone_id = *id;
       } else {
         values.push_back(number(arg));
       }

@@ -30,12 +30,13 @@ inline std::optional<std::filesystem::path> assetRoot(
 // A world the user named relative to where they ran the sim must still be
 // found after moving to the asset root, so it is made absolute if it exists
 // there. Anything else, the default world included, is left relative to the
-// asset root.
+// asset root. Not normalized: `link/../w.xml` follows the link before the
+// `..`, which lexical normalization would drop.
 inline std::string resolveWorldPath(const std::string&           world_path,
                                     const std::filesystem::path& cwd) {
   const std::filesystem::path path(world_path);
   if (path.is_relative() && std::filesystem::exists(cwd / path)) {
-    return (cwd / path).lexically_normal().string();
+    return (cwd / path).string();
   }
   return world_path;
 }

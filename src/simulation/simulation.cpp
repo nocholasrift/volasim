@@ -21,6 +21,7 @@
 #include <cmath>
 #include <glm/ext/matrix_clip_space.hpp>
 #include <glm/gtc/type_ptr.hpp>
+#include <iterator>
 #include <optional>
 
 #include <stdexcept>
@@ -452,6 +453,12 @@ bool Simulation::requestGoal(uint32_t drone_id, const GoalPose& pose) {
     return false;
   }
 
+  if (!isFinite(pose)) {
+    std::cerr << "[volasim] drone " << drone_id
+              << ": ignoring a goal that isn't finite\n";
+    return false;
+  }
+
   goals_.set(drone_id, pose);
   return true;
 }
@@ -515,6 +522,12 @@ void Simulation::applyPendingInput() {
     std::lock_guard<std::mutex> lock(input_mtx_);
     inputs.swap(pending_inputs_);
     changes = command_watchdog_.update(CommandWatchdog::Clock::now());
+    // Already too old when this step picked it up. A drone that was stale
+    // before has no transition left to zero it, so the input is dropped here.
+    for (auto it = inputs.begin(); it != inputs.end();) {
+      it =
+          command_watchdog_.stale(it->first) ? inputs.erase(it) : std::next(it);
+    }
   }
 
   const std::vector<SimBody>& sim_bodies = physics_interface_.dynamicBodies();
@@ -526,8 +539,6 @@ void Simulation::applyPendingInput() {
     }
   }
 
-  // Applied after the inputs, so a command that was already too old when this
-  // step picked it up still leaves the motors off.
   for (const CommandWatchdog::Change& change : changes) {
     const auto body = std::find_if(sim_bodies.begin(), sim_bodies.end(),
                                    [&change](const SimBody& sb) {

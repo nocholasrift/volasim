@@ -11,12 +11,8 @@
 # a symlinked program's directory as the link's, so the sim would look for its
 # definitions/ in bin/. exec keeps the PID, so a Procfile runner's signals
 # still reach the program.
+# file(GENERATE ... FILE_PERMISSIONS) is why the build needs CMake 3.20.
 function(volasim_add_to_path)
-  # file(GENERATE ... FILE_PERMISSIONS) needs 3.20; the rest of the build needs 3.16.
-  if(CMAKE_VERSION VERSION_LESS 3.20)
-    message(FATAL_ERROR "the build's setup.sh needs CMake 3.20 or newer")
-  endif()
-
   set(bin_dir "${CMAKE_BINARY_DIR}/bin")
   # One launcher per config, copied into bin/ on build, so a multi-config
   # generator's bin/ runs whichever config was built last.

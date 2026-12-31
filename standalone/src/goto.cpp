@@ -3,6 +3,7 @@
 // the sim's viz socket. It does no obstacle avoidance; swap in a real planner
 // for that, which plugs in the same way.
 
+#include "drone_id.h"
 #include "minjerk_generator.h"
 #include "types.h"
 #include "zmq_topic.h"
@@ -18,6 +19,7 @@
 #include <zmq.hpp>
 
 #include <atomic>
+#include <cmath>
 #include <csignal>
 #include <cstdint>
 #include <cstdlib>
@@ -32,6 +34,21 @@ namespace {
 constexpr double kDurationS = 2.0;
 
 std::atomic_bool g_running{true};
+
+// Where the drone is, from its latest state.
+struct Pose {
+  Eigen::Vector3d position;
+  double          yaw;  // heading, as the Lee controller measures it
+};
+
+Pose poseOf(const volasim_msgs::DroneState& state) {
+  const auto& p = state.odom().position();
+  const auto& q = state.odom().orientation();
+  // atan2(R(1,0), R(0,0)) of the body rotation
+  const double yaw = std::atan2(2. * (q.w() * q.z() + q.x() * q.y()),
+                                1. - 2. * (q.y() * q.y() + q.z() * q.z()));
+  return {Eigen::Vector3d(p.x(), p.y(), p.z()), yaw};
+}
 
 void onSignal(int /*signal*/) {
   g_running = false;
@@ -82,17 +99,13 @@ std::uint32_t parseDroneId(int argc, char* argv[]) {
       usage(arg + " needs a value");
     }
 
-    const std::string value = argv[++i];
-    try {
-      std::size_t consumed = 0;
-      const long  id       = std::stol(value, &consumed);
-      if (consumed != value.size() || id < 0) {
-        throw std::invalid_argument(value);
-      }
-      drone_id = static_cast<std::uint32_t>(id);
-    } catch (const std::exception&) {
-      usage("--drone-id expects a non-negative integer, got '" + value + "'");
+    const std::string                  value = argv[++i];
+    const std::optional<std::uint32_t> id    = volasim::parseDroneId(value);
+    if (!id) {
+      usage("--drone-id expects a drone id (0 to 4294967295), got '" + value +
+            "'");
     }
+    drone_id = *id;
   }
   return drone_id;
 }
@@ -126,8 +139,8 @@ int main(int argc, char* argv[]) {
   BLACKBOX_INFO << "planning min-jerk trajectories to drone " << drone_id
                 << "'s goals";
 
-  MinJerkGenerator               generator;
-  std::optional<Eigen::Vector3d> position;
+  MinJerkGenerator    generator;
+  std::optional<Pose> pose;
   // The sim re-sends its current goal periodically, so a goal is planned only
   // when its seq changes.
   std::uint64_t last_goal_seq = 0;
@@ -148,8 +161,7 @@ int main(int argc, char* argv[]) {
       volasim_msgs::DroneState state;
       if (state.ParseFromArray(payload.data(),
                                static_cast<int>(payload.size()))) {
-        const auto& p = state.odom().position();
-        position      = Eigen::Vector3d(p.x(), p.y(), p.z());
+        pose = poseOf(state);
       }
       continue;
     }
@@ -163,7 +175,7 @@ int main(int argc, char* argv[]) {
     // re-sends the goal, so it is picked up then.
     if (!goal.ParseFromArray(payload.data(),
                              static_cast<int>(payload.size())) ||
-        goal.seq() == last_goal_seq || !position) {
+        goal.seq() == last_goal_seq || !pose) {
       continue;
     }
     last_goal_seq = goal.seq();
@@ -171,10 +183,18 @@ int main(int argc, char* argv[]) {
     const Eigen::Vector3d target(goal.position().x(), goal.position().y(),
                                  goal.position().z());
     vola::trajectory_t    traj =
-        generator.get_trajectory(*position, target, kDurationS);
-    // The generator plans position only, so the goal's yaw is held throughout.
-    for (vola::state_t& state : traj.states) {
-      state.yaw = goal.yaw();
+        generator.get_trajectory(pose->position, target, kDurationS);
+
+    // Yaw eases from the current heading the short way round, on the same
+    // min-jerk profile. A step straight to the goal's yaw would make the Lee
+    // controller fly a turn of over 90 degrees as the opposite heading.
+    const double turn = std::remainder(goal.yaw() - pose->yaw, 2. * M_PI);
+    const vola::trajectory_t heading = generator.get_trajectory(
+        Eigen::Vector3d(pose->yaw, 0., 0.),
+        Eigen::Vector3d(pose->yaw + turn, 0., 0.), kDurationS);
+    for (std::size_t i = 0; i < traj.states.size(); ++i) {
+      traj.states[i].yaw      = heading.states[i].pos.x();
+      traj.states[i].yaw_rate = heading.states[i].vel.x();
     }
 
     traj_pub.send(toProto(traj, drone_id));

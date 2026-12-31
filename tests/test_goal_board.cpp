@@ -2,6 +2,9 @@
 
 #include <volasim/simulation/goal_board.h>
 
+#include <cstdint>
+#include <limits>
+
 TEST_CASE("a drone has no goal until one is set") {
   GoalBoard board;
   CHECK_FALSE(board.current(0));
@@ -24,6 +27,37 @@ TEST_CASE("each goal gets the next seq for its drone, starting at 1") {
   CHECK(goal->seq == 3);
   CHECK(goal->pose.x == doctest::Approx(7.F));
   CHECK(goal->pose.z == doctest::Approx(9.F));
+}
+
+TEST_CASE("a board can start its seqs anywhere") {
+  // The sim starts from the clock, so a node that outlives a sim restart
+  // doesn't see the new run's first goal as one it has already handled.
+  GoalBoard board(1000);
+  CHECK(board.set(0, {1.F, 2.F, 3.F, 0.F}) == 1000);
+  CHECK(board.set(0, {1.F, 2.F, 4.F, 0.F}) == 1001);
+  CHECK(board.set(1, {0.F, 0.F, 1.F, 0.F}) == 1000);
+
+  // 0 marks "no goal yet", so it can't be a first seq
+  GoalBoard zero(0);
+  CHECK(zero.set(0, {}) == 1);
+  CHECK(zero.set(0, {}) == 2);
+}
+
+TEST_CASE("each run of the sim starts its seqs past the last run's") {
+  const std::uint64_t first = GoalBoard::firstSeqFromClock();
+  CHECK(first > 1);
+  CHECK(GoalBoard::firstSeqFromClock() >= first);
+}
+
+TEST_CASE("only a goal with every field finite is accepted") {
+  CHECK(isFinite({1.F, 2.F, 3.F, 0.5F}));
+
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  const float inf = std::numeric_limits<float>::infinity();
+  CHECK_FALSE(isFinite({nan, 0.F, 0.F, 0.F}));
+  CHECK_FALSE(isFinite({0.F, inf, 0.F, 0.F}));
+  CHECK_FALSE(isFinite({0.F, 0.F, -inf, 0.F}));
+  CHECK_FALSE(isFinite({0.F, 0.F, 0.F, nan}));
 }
 
 TEST_CASE("setting the same pose again is still a new goal") {

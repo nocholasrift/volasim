@@ -17,6 +17,7 @@
 #include <volasim/sensors/sensor_handoff.h>
 #include <volasim/simulation/simulation.h>
 #include <volasim_msgs/Goal.pb.h>
+#include <volasim_msgs/Thrust.pb.h>
 #include <volasim_msgs/Trajectory.pb.h>
 
 #ifdef USE_APPLE_OPENGL_HEADERS
@@ -32,7 +33,9 @@
 
 #include <math.h>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
+#include <set>
 
 // possibly add mutex to a SimState struct if needed in the future
 // removes the global variable here...
@@ -68,6 +71,16 @@ void publishGoal(const DroneGoal& goal) {
   server.publishState(volasim::topics::goal(goal.drone_id), bytes);
 }
 
+// Only a command that parses, with every value finite, counts as one: anything
+// else would keep the drone's watchdog fed while flying it on garbage, and a
+// NaN thrust clamps to full thrust.
+bool validThrust(const std::string& payload) {
+  volasim_msgs::Thrust msg;
+  return msg.ParseFromString(payload) && std::isfinite(msg.f1()) &&
+         std::isfinite(msg.f2()) && std::isfinite(msg.f3()) &&
+         std::isfinite(msg.f4());
+}
+
 // Drains everything waiting on the cmd socket. Only the newest command per
 // drone survives to the next physics step, so a burst costs nothing extra.
 void handleCommands() {
@@ -80,6 +93,16 @@ void handleCommands() {
     }
 
     if (parsed->stream == "cmd") {
+      if (!validThrust(payload)) {
+        // Commands arrive at the controller's rate, so this is said once.
+        static std::set<std::uint32_t> warned;
+        if (warned.insert(parsed->drone_id).second) {
+          std::cerr << "[comms] drone " << parsed->drone_id
+                    << ": ignoring commands that aren't a valid, finite "
+                       "Thrust\n";
+        }
+        continue;
+      }
       sim.setInput(parsed->drone_id, payload);
     } else if (parsed->stream == "goal") {
       volasim_msgs::Goal goal;

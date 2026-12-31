@@ -1,6 +1,8 @@
 #ifndef VOLASIM_SIMULATION_GOAL_BOARD_H
 #define VOLASIM_SIMULATION_GOAL_BOARD_H
 
+#include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <map>
 #include <mutex>
@@ -16,6 +18,13 @@ struct GoalPose {
   float yaw{0.F};
 };
 
+// A NaN or infinite goal would reach the controller as a NaN thrust, so it is
+// refused before it can become the current goal.
+inline bool isFinite(const GoalPose& pose) {
+  return std::isfinite(pose.x) && std::isfinite(pose.y) &&
+         std::isfinite(pose.z) && std::isfinite(pose.yaw);
+}
+
 struct DroneGoal {
   std::uint32_t drone_id{0};
   GoalPose      pose;
@@ -28,15 +37,30 @@ struct DroneGoal {
 // Safe to call from any thread.
 class GoalBoard {
  public:
-  // Sets the drone's goal and returns the seq it was given: one more than the
-  // drone's previous goal, starting at 1.
+  // Each drone's first goal gets first_seq. 0 is taken to mean 1, since a seq
+  // of 0 marks a drone with no goal yet.
+  explicit GoalBoard(std::uint64_t first_seq = 1)
+      : first_seq_(first_seq == 0 ? 1 : first_seq) {}
+
+  // A first_seq past any a previous run of the sim handed out, so a node that
+  // outlives a sim restart can't mistake the new run's first goal for one it
+  // has already acted on: microseconds since the epoch.
+  static std::uint64_t firstSeqFromClock() {
+    return static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::system_clock::now().time_since_epoch())
+            .count());
+  }
+
+  // Sets the drone's goal and returns the seq it was given: first_seq for the
+  // drone's first goal, then one more than its previous goal.
   std::uint64_t set(std::uint32_t drone_id, const GoalPose& pose) {
     std::lock_guard<std::mutex> lock(mtx_);
 
     DroneGoal& goal = goals_[drone_id];
     goal.drone_id   = drone_id;
     goal.pose       = pose;
-    ++goal.seq;
+    goal.seq        = goal.seq == 0 ? first_seq_ : goal.seq + 1;
 
     changed_.insert(drone_id);
     return goal.seq;
@@ -79,6 +103,7 @@ class GoalBoard {
   }
 
  private:
+  std::uint64_t                      first_seq_;
   mutable std::mutex                 mtx_;
   std::map<std::uint32_t, DroneGoal> goals_;
   std::set<std::uint32_t>            changed_;
