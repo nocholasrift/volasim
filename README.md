@@ -93,7 +93,6 @@ Set a goal in the sim window's **Command** pane. [overmind](https://github.com/D
 | `volasim` | The simulator |
 | `volasim-lee-control` | Tracks whatever trajectory a planner sends it |
 | `volasim-goto` | The default planner: a min-jerk trajectory straight to each goal, no obstacle avoidance |
-| `volasim-send-goal <x> <y> <z> [yaw_deg]` | Sets a goal from a script, as the Command pane does |
 
 #### Using your own planner
 

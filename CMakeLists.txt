@@ -119,4 +119,4 @@ add_dependencies(volasim copy_assets)
 # build/setup.sh puts these on PATH as volasim, volasim-lee-control, ... so the
 # Procfile can name them instead of holding paths.
 include(cmake/volasim_add_to_path.cmake)
-volasim_add_to_path(volasim lee-control goto send-goal)
+volasim_add_to_path(volasim lee-control goto)
