@@ -325,8 +325,12 @@ Where the build differs from the plan above:
 - **The controller sends zero thrust while idle.** Without that, a controller
   waiting for its first goal sends nothing, so the sim would report "no
   controller" for a controller that is running fine.
-- **A goal's yaw is held over the whole min-jerk trajectory.** The generator
-  plans position only. Before this, yaw was always 0.
+- **Yaw eases to the goal's yaw on the same min-jerk profile as position**,
+  from the current heading, the short way round, with `yaw_rate` filled in.
+  Before this, yaw was always 0. A planner must not step yaw straight to the
+  goal: the Lee controller picks whichever of the two attitudes for a heading
+  is closer to the current one, so a step of over 90 degrees flies the
+  opposite heading.
 - **Recorded topic names changed.** Blackbox records publisher output under the
   publisher's topic, so the controller's commands are now recorded as
   `drone/0/cmd` (was `/lee_control/thrust`) and rfn3d's trajectories as

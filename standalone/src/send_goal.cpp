@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -24,10 +25,13 @@ namespace {
   std::exit(2);
 }
 
+// Goal fields are floats, and narrowing a double past the float range gives a
+// non-finite goal that the sim refuses without telling the sender.
 double number(const std::string& text) {
   std::size_t  consumed = 0;
   const double value    = std::stod(text, &consumed);
-  if (consumed != text.size() || !std::isfinite(value)) {
+  if (consumed != text.size() || !std::isfinite(value) ||
+      std::abs(value) > std::numeric_limits<float>::max()) {
     throw std::invalid_argument(text);
   }
   return value;
