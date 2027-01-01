@@ -85,6 +85,12 @@ inline double largestFit(const Eigen::VectorXd&    base,
 // the largest factor in [0, 1] that fits alongside the thrust; yaw then by the
 // largest that fits in what is left. A thrust the rotors can't make at all
 // gets neither.
+//
+// The cost of keeping thrust first: near zero or full collective there is
+// little room for torque, and at zero there is none, so a vehicle tipped past
+// 90 degrees (its controller then asks for no upward thrust) can't right
+// itself. Autopilots that prioritise attitude instead shift the collective to
+// make room for roll and pitch (PX4 and Betaflight "airmode").
 inline Eigen::VectorXd allocateByPriority(
     const ThrustAllocation& allocation, const std::vector<Rotor>& rotors,
     const Eigen::Vector4d& thrust_torque) {
