@@ -47,3 +47,17 @@ TEST_CASE("a command beyond max speed settles at max speed") {
 
   CHECK(speedAfter(motor, 1., 1e-3) == doctest::Approx(kMaxSpeed));
 }
+
+TEST_CASE("a motor reports the command it is following, after clamping") {
+  Motor motor(800., 0.0125, 0.025);
+
+  motor.setCommand(500.);
+  CHECK(motor.command() == doctest::Approx(500.));
+
+  // What the motor is actually chasing: telemetry shows saturation as a
+  // command pinned at 0 or max speed.
+  motor.setCommand(2000.);
+  CHECK(motor.command() == doctest::Approx(800.));
+  motor.setCommand(-10.);
+  CHECK(motor.command() == doctest::Approx(0.));
+}

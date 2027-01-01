@@ -26,6 +26,7 @@ class Motor {
     speed_             = command_ + (speed_ - command_) * decay;
   }
 
+  double command() const { return command_; }
   double speed() const { return speed_; }
   double maxSpeed() const { return max_speed_; }
 

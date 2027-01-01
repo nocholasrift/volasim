@@ -234,6 +234,13 @@ volasim_msgs::DroneState Drone::getSimState() {
   state.mutable_imu()->mutable_linacc()->set_y(acceleration(1));
   state.mutable_imu()->mutable_linacc()->set_z(acceleration(2));
 
+  for (const Rotor& rotor : rotors_) {
+    volasim_msgs::MotorState* motor = state.add_motors();
+    motor->set_commanded_speed(rotor.motor.command());
+    motor->set_speed(rotor.motor.speed());
+    motor->set_thrust(rotor.thrust());
+  }
+
   return state;
 }
 
