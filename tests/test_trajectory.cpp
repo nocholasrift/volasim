@@ -6,6 +6,7 @@
 #include <Eigen/Core>
 
 #include <algorithm>
+#include <cmath>
 
 namespace {
 
@@ -127,4 +128,45 @@ TEST_CASE("a min-snap duration keeps the move within its speed and accel") {
     CHECK(peaks.accel == doctest::Approx(max_accel).epsilon(1e-3));
     CHECK(peaks.speed < max_speed);
   }
+}
+
+TEST_CASE("between samples a trajectory interpolates") {
+  vola::trajectory_t traj;
+  traj.states.resize(2);
+  vola::state_t& a = traj.states[0];
+  a.time           = 0.;
+  a.pos            = {0., 0., 1.};
+  a.vel            = {1., 0., 0.};
+  a.yaw            = 0.2;
+  vola::state_t& b = traj.states[1];
+  b.time           = 0.01;
+  b.pos            = {0.01, 0., 1.};
+  b.vel            = {1.2, 0., 0.};
+  b.yaw            = 0.3;
+
+  // A controller ticking near the sample rate would otherwise see the
+  // reference stand still on one tick and jump two samples on the next.
+  const vola::state_t mid = traj.at_time(0.0025);
+  CHECK(mid.pos.x() == doctest::Approx(0.0025));
+  CHECK(mid.vel.x() == doctest::Approx(1.05));
+  CHECK(mid.yaw == doctest::Approx(0.225));
+  CHECK(mid.time == doctest::Approx(0.0025));
+
+  // Before the start it holds the first sample.
+  CHECK(traj.at_time(-1.).pos.isApprox(a.pos));
+}
+
+TEST_CASE("interpolated yaw goes the short way across +-pi") {
+  vola::trajectory_t traj;
+  traj.states.resize(2);
+  vola::state_t& a = traj.states[0];
+  a.time           = 0.;
+  a.yaw            = 3.1;
+  vola::state_t& b = traj.states[1];
+  b.time           = 1.;
+  b.yaw            = -3.1;
+
+  // 3.1 to -3.1 is 0.08 rad through pi, not 6.2 rad back through zero.
+  const double yaw = traj.at_time(0.5).yaw;
+  CHECK(std::abs(std::remainder(yaw - M_PI, 2. * M_PI)) < 1e-9);
 }

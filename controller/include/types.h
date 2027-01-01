@@ -2,6 +2,9 @@
 #define VOLASIM_NODE_TYPES_H
 
 #include <Eigen/Dense>
+
+#include <algorithm>
+#include <cmath>
 #include <vector>
 
 namespace vola {
@@ -38,16 +41,24 @@ struct state_t {
 struct trajectory_t {
   std::vector<state_t> states;
 
-  // Past the end, hover at the last point. The last sample's derivatives
+  // Between samples, interpolates. Holding the earlier sample turns the
+  // reference into a staircase, and a controller ticking at about the sample
+  // rate, with jitter, sees steps of zero, one or two samples: at a 10 ms
+  // spacing that made a yaw turn's desired heading jump every tick.
+  //
+  // Past the end, hovers at the last point. The last sample's derivatives
   // describe motion still under way (a min-jerk trajectory ends with nonzero
   // jerk), and holding them asks the controller for a body rate forever.
   [[nodiscard]] state_t at_time(double t) const {
     if (states.empty()) {
       return {};
     }
+    if (t <= states.front().time) {
+      return states.front();
+    }
     for (size_t i = 1; i < states.size(); ++i) {
       if (states[i].time > t) {
-        return states[i - 1];
+        return interpolate(states[i - 1], states[i], t);
       }
     }
 
@@ -59,6 +70,32 @@ struct trajectory_t {
     hover.w_dot    = Eigen::Vector3d::Zero();
     hover.yaw_rate = 0.;
     return hover;
+  }
+
+ private:
+  static state_t interpolate(const state_t& a, const state_t& b, double t) {
+    const double span = b.time - a.time;
+    if (!(span > 0.)) {
+      return a;
+    }
+    const double u = std::clamp((t - a.time) / span, 0., 1.);
+
+    state_t s;
+    s.time     = t;
+    s.pos      = a.pos + u * (b.pos - a.pos);
+    s.vel      = a.vel + u * (b.vel - a.vel);
+    s.acc      = a.acc + u * (b.acc - a.acc);
+    s.jerk     = a.jerk + u * (b.jerk - a.jerk);
+    s.w        = a.w + u * (b.w - a.w);
+    s.w_dot    = a.w_dot + u * (b.w_dot - a.w_dot);
+    s.yaw_rate = a.yaw_rate + u * (b.yaw_rate - a.yaw_rate);
+    // The short way round, so samples either side of +-pi don't spin the
+    // heading through a full turn.
+    s.yaw = a.yaw + u * std::remainder(b.yaw - a.yaw, 2. * M_PI);
+    s.rot = Eigen::Quaterniond(a.rot)
+                .slerp(u, Eigen::Quaterniond(b.rot))
+                .toRotationMatrix();
+    return s;
   }
 };
 

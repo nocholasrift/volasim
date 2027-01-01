@@ -147,6 +147,18 @@ MUTATIONS = [
         "",
     ),
     (
+        "between samples a trajectory interpolates",
+        "controller/include/types.h",
+        "        return interpolate(states[i - 1], states[i], t);",
+        "        return states[i - 1];",
+    ),
+    (
+        "interpolated yaw goes the short way round",
+        "controller/include/types.h",
+        "u * std::remainder(b.yaw - a.yaw, 2. * M_PI)",
+        "u * (b.yaw - a.yaw)",
+    ),
+    (
         "a min-snap move ends with no jerk",
         "controller/include/minsnap_generator.h",
         "840. * tau - 5040. * t2 + 8400. * t3 - 4200. * t4",
