@@ -24,6 +24,7 @@ TEST_CASE("past its end a trajectory holds a hover at the last point") {
   last.jerk               = {30., 0., 0.};
   last.yaw                = 0.5;
   last.yaw_rate           = 0.3;
+  last.w                  = {0.4, -0.2, 0.1};
 
   // A held jerk is a body-rate demand that never ends; the drone settles off
   // the goal fighting it.
@@ -34,6 +35,7 @@ TEST_CASE("past its end a trajectory holds a hover at the last point") {
   CHECK(hover.acc.isZero());
   CHECK(hover.jerk.isZero());
   CHECK(hover.yaw_rate == doctest::Approx(0.));
+  CHECK(hover.w.isZero());
 }
 
 TEST_CASE("a min-snap move starts and ends at rest with no jerk") {
@@ -169,4 +171,18 @@ TEST_CASE("interpolated yaw goes the short way across +-pi") {
   // 3.1 to -3.1 is 0.08 rad through pi, not 6.2 rad back through zero.
   const double yaw = traj.at_time(0.5).yaw;
   CHECK(std::abs(std::remainder(yaw - M_PI, 2. * M_PI)) < 1e-9);
+}
+
+TEST_CASE("between samples attitude interpolates along the shorter arc") {
+  vola::trajectory_t traj;
+  traj.states.resize(2);
+  traj.states[0].time = 0.;
+  traj.states[1].time = 1.;
+  traj.states[1].rot =
+      Eigen::AngleAxisd(M_PI / 2., Eigen::Vector3d::UnitZ()).toRotationMatrix();
+
+  const Eigen::Matrix3d mid = traj.at_time(0.5).rot;
+  CHECK(mid.isApprox(
+      Eigen::AngleAxisd(M_PI / 4., Eigen::Vector3d::UnitZ()).toRotationMatrix(),
+      1e-9));
 }

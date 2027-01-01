@@ -119,6 +119,15 @@ void XMLParser::handleVehicleDefinition(const pugi::xml_node& item) {
         throw std::runtime_error("[XMLParser] " + vehicle_name +
                                  ": <propellers> needs a <" + spin + "> mesh");
       }
+      // A collision mesh would give each propeller a static body, fixed where
+      // the propeller sits at load, for the vehicle to collide with.
+      if (!std::string(
+               mesh_node.child("geometry").attribute("decomp_file").as_string())
+               .empty()) {
+        throw std::runtime_error("[XMLParser] " + vehicle_name +
+                                 ": <propellers> are drawn only; give them no "
+                                 "decomp_file");
+      }
       auto mesh = std::make_shared<MeshRenderable>();
       mesh->buildFromXML(mesh_node);
       (std::string(spin) == "cw" ? vehicle_definition.propeller_cw

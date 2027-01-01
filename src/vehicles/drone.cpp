@@ -123,7 +123,7 @@ void Drone::commandThrustTorque(const Eigen::Vector4d& thrust_torque) {
       heading_to_mesh * thrust_torque.tail<3>();
 
   const Eigen::VectorXd thrusts =
-      allocateYawLast(thrust_allocation_, rotors_, mesh_thrust_torque);
+      allocateByPriority(thrust_allocation_, rotors_, mesh_thrust_torque);
   for (size_t i = 0; i < rotors_.size(); ++i) {
     Rotor& rotor = rotors_[i];
     rotor.motor.setCommand(
@@ -159,7 +159,7 @@ void Drone::getForceAndTorque(Eigen::Vector3d& force,
   double          total_thrust = 0.;
   Eigen::Vector3d body_torque  = Eigen::Vector3d::Zero();
   for (const Rotor& rotor : rotors_) {
-    const double thrust  = rotor.thrust();
+    const double thrust  = rotor.thrustOverStep();
     total_thrust        += thrust;
     body_torque         += rotor.torque(thrust);
   }

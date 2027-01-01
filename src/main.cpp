@@ -71,8 +71,7 @@ void publishGoal(const DroneGoal& goal) {
 }
 
 // Only a command that parses, with every value finite, counts as one: anything
-// else would keep the drone's watchdog fed while flying it on garbage, and a
-// NaN thrust clamps to full thrust.
+// else would keep the drone's watchdog fed while flying it on garbage.
 bool validThrust(const std::string& payload) {
   volasim_msgs::Thrust msg;
   return msg.ParseFromString(payload) && std::isfinite(msg.f1()) &&

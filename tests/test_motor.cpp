@@ -3,6 +3,7 @@
 #include <volasim/vehicles/motor.h>
 
 #include <cmath>
+#include <limits>
 
 namespace {
 
@@ -82,4 +83,68 @@ TEST_CASE("a propeller's angle is the exact integral of its speed") {
     CHECK(motor.angle() ==
           doctest::Approx(std::fmod(expected, 2. * M_PI)).epsilon(1e-9));
   }
+}
+
+TEST_CASE("a command that isn't a number stops the motor") {
+  Motor motor(kMaxSpeed, kTimeConstantUp, kTimeConstantDown);
+  motor.setCommand(400.);
+  speedAfter(motor, 0.1, 1e-3);
+
+  motor.setCommand(std::numeric_limits<double>::quiet_NaN());
+  CHECK(motor.command() == doctest::Approx(0.));
+  speedAfter(motor, 0.01, 1e-3);
+  CHECK(std::isfinite(motor.speed()));
+
+  // and it recovers on the next good command
+  motor.setCommand(400.);
+  CHECK(speedAfter(motor, 0.3, 1e-3) == doctest::Approx(400.).epsilon(1e-3));
+}
+
+TEST_CASE("a step's mean squared speed is exact, however long the step") {
+  // One 33 ms step of spin-up from rest, against the integral of
+  // (c (1 - e^(-t/tau)))^2 taken numerically, independent of the motor.
+  const double command = 400.;
+  const double dt      = 0.033;
+  double       numeric = 0.;
+  const int    slices  = 200000;
+  for (int i = 0; i < slices; ++i) {
+    const double t      = (i + 0.5) * dt / slices;
+    const double speed  = command * (1. - std::exp(-t / kTimeConstantUp));
+    numeric            += speed * speed / slices;
+  }
+
+  Motor motor(kMaxSpeed, kTimeConstantUp, kTimeConstantDown);
+  motor.setCommand(command);
+  motor.step(dt);
+  CHECK(motor.meanSquareSpeed() == doctest::Approx(numeric).epsilon(1e-8));
+  // Well below the end-of-step speed squared, which would drop the lag.
+  CHECK(motor.meanSquareSpeed() < 0.8 * motor.speed() * motor.speed());
+}
+
+TEST_CASE("the thrust impulse doesn't depend on the physics rate") {
+  // Thrust goes with speed squared, so the impulse over a held command is
+  // the sum of mean squared speed times dt: the same at 30 Hz as at 10 kHz.
+  const auto impulse = [](double dt) {
+    Motor motor(kMaxSpeed, kTimeConstantUp, kTimeConstantDown);
+    motor.setCommand(500.);
+    double     total = 0.;
+    const long steps = std::lround(0.066 / dt);
+    for (long i = 0; i < steps; ++i) {
+      motor.step(dt);
+      total += motor.meanSquareSpeed() * dt;
+    }
+    return total;
+  };
+  CHECK(impulse(0.033) == doctest::Approx(impulse(1e-4)).epsilon(1e-9));
+}
+
+TEST_CASE("a motor stays exact when the step size changes") {
+  // Ten 1 ms steps then five 4 ms: still c (1 - e^(-t/tau)) at t = 30 ms.
+  Motor motor(kMaxSpeed, kTimeConstantUp, kTimeConstantDown);
+  motor.setCommand(400.);
+  speedAfter(motor, 0.010, 1e-3);
+  speedAfter(motor, 0.020, 4e-3);
+  CHECK(motor.speed() ==
+        doctest::Approx(400. * (1. - std::exp(-0.03 / kTimeConstantUp)))
+            .epsilon(1e-12));
 }

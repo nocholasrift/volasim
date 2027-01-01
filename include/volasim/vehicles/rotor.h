@@ -18,7 +18,12 @@ struct Rotor {
   Eigen::Vector3d position;
   Spin            spin;
 
+  // Now, from the motor's speed.
   double thrust() const { return propeller.thrust(motor.speed()); }
+  // Averaged over the last step: what the physics step applies.
+  double thrustOverStep() const {
+    return propeller.thrust_coeff * motor.meanSquareSpeed();
+  }
 
   double maxThrust() const { return propeller.thrust(motor.maxSpeed()); }
 
@@ -52,31 +57,44 @@ inline ThrustAllocation thrustAllocation(const std::vector<Rotor>& rotors) {
   return decomposition.pseudoInverse();
 }
 
-// Each rotor's thrust for a collective thrust and body torque, giving up yaw
-// first when the rotors can't produce it all. Yaw comes only from propeller
-// drag, so a modest yaw demand can drive a pair of rotors to zero thrust;
-// clipped on their own, the other pair's thrust goes unbalanced and the
-// vehicle climbs and loses roll and pitch. So thrust, roll and pitch are
-// allocated first, and the yaw share is scaled by the largest factor in
-// [0, 1] that keeps every rotor within [0, max thrust].
-inline Eigen::VectorXd allocateYawLast(const ThrustAllocation&   allocation,
-                                       const std::vector<Rotor>& rotors,
-                                       const Eigen::Vector4d& thrust_torque) {
-  Eigen::Vector4d without_yaw = thrust_torque;
-  without_yaw[3]              = 0.;
-  const Eigen::VectorXd base  = allocation * without_yaw;
-  const Eigen::VectorXd yaw   = allocation.col(3) * thrust_torque[3];
-
-  double yaw_scale = 1.;
+// The largest k in [0, 1] keeping every rotor's base + k * share within
+// [0, max thrust]; 0 when base is already outside it.
+inline double largestFit(const Eigen::VectorXd&    base,
+                         const Eigen::VectorXd&    share,
+                         const std::vector<Rotor>& rotors) {
+  double k = 1.;
   for (Eigen::Index i = 0; i < base.size(); ++i) {
     const double max_thrust = rotors[static_cast<size_t>(i)].maxThrust();
-    if (yaw[i] > 0.) {
-      yaw_scale = std::min(yaw_scale, (max_thrust - base[i]) / yaw[i]);
-    } else if (yaw[i] < 0.) {
-      yaw_scale = std::min(yaw_scale, base[i] / -yaw[i]);
+    if (share[i] > 0.) {
+      k = std::min(k, (max_thrust - base[i]) / share[i]);
+    } else if (share[i] < 0.) {
+      k = std::min(k, base[i] / -share[i]);
     }
   }
-  return base + std::clamp(yaw_scale, 0., 1.) * yaw;
+  return std::clamp(k, 0., 1.);
+}
+
+// Each rotor's thrust for a collective thrust and body torque, giving up what
+// matters least when the rotors can't produce it all: collective thrust
+// first, then roll and pitch, then yaw. Clipping each rotor on its own instead
+// leaves the others' thrust unbalanced, so the vehicle climbs and the torque
+// it gets can point the wrong way. Yaw comes only from propeller drag, so a
+// modest yaw demand is what usually saturates.
+//
+// Roll and pitch are scaled together, so the torque keeps its direction, by
+// the largest factor in [0, 1] that fits alongside the thrust; yaw then by the
+// largest that fits in what is left. A thrust the rotors can't make at all
+// gets neither.
+inline Eigen::VectorXd allocateByPriority(
+    const ThrustAllocation& allocation, const std::vector<Rotor>& rotors,
+    const Eigen::Vector4d& thrust_torque) {
+  const Eigen::VectorXd lift = allocation.col(0) * thrust_torque[0];
+  const Eigen::VectorXd tilt = allocation.col(1) * thrust_torque[1] +
+                               allocation.col(2) * thrust_torque[2];
+  const Eigen::VectorXd yaw = allocation.col(3) * thrust_torque[3];
+
+  const Eigen::VectorXd tilted = lift + largestFit(lift, tilt, rotors) * tilt;
+  return tilted + largestFit(tilted, yaw, rotors) * yaw;
 }
 
 #endif

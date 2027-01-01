@@ -2,6 +2,7 @@
 
 #include <volasim/vehicles/rotor.h>
 
+#include <stdexcept>
 #include <vector>
 
 namespace {
@@ -107,7 +108,7 @@ TEST_CASE("a yaw demand the rotors can meet is allocated in full") {
   const Eigen::Vector4d    demand(kCollective, 0.01, -0.02, 0.03);
 
   const Eigen::VectorXd thrusts =
-      allocateYawLast(thrustAllocation(rotors), rotors, demand);
+      allocateByPriority(thrustAllocation(rotors), rotors, demand);
   CHECK(wrenchOf(rotors, thrusts).isApprox(demand, 1e-9));
 }
 
@@ -118,7 +119,7 @@ TEST_CASE("too much yaw gives way, keeping thrust, roll and pitch") {
   const Eigen::Vector4d    demand(kCollective, 0.05, -0.04, 0.5);
 
   const Eigen::VectorXd thrusts =
-      allocateYawLast(thrustAllocation(rotors), rotors, demand);
+      allocateByPriority(thrustAllocation(rotors), rotors, demand);
   for (size_t i = 0; i < rotors.size(); ++i) {
     const double thrust = thrusts[static_cast<Eigen::Index>(i)];
     CHECK(thrust >= -1e-12);
@@ -155,8 +156,7 @@ Eigen::Matrix4d plusLayoutEffect() {
 
 }  // namespace
 
-TEST_CASE(
-    "yaw-last allocation is the allocation matrix with yaw scaled to fit") {
+TEST_CASE("priority allocation is the allocation matrix, scaled to fit") {
   const std::vector<Rotor> rotors     = plusLayout();
   const ThrustAllocation   allocation = thrustAllocation(rotors);
   const Eigen::Matrix4d    effect     = plusLayoutEffect();
@@ -165,57 +165,121 @@ TEST_CASE(
   // The hand-derived effect matrix is what the allocation inverts.
   REQUIRE((effect * allocation).isApprox(Eigen::Matrix4d::Identity(), 1e-9));
 
-  // Each way the allocation can come out, so the sweep is known to cover them.
-  int full_yaw = 0, pinned_at_zero = 0, pinned_at_max = 0, out_of_reach = 0;
+  const auto fits = [max_thrust](const Eigen::VectorXd& thrusts) {
+    return thrusts.minCoeff() >= -1e-9 &&
+           thrusts.maxCoeff() <= max_thrust + 1e-9;
+  };
+
+  // Each way an allocation can come out, so the sweep is known to cover them.
+  int all_of_it = 0, yaw_scaled = 0, tilt_scaled = 0, lift_out_of_reach = 0;
 
   for (const double collective : {2., kCollective, 18., 23., 25.}) {
-    for (const double yaw : {-0.5, -0.12, -0.02, 0.02, 0.12, 0.5}) {
-      const Eigen::Vector4d demand(collective, 0.03, -0.02, yaw);
-      const Eigen::VectorXd thrusts =
-          allocateYawLast(allocation, rotors, demand);
-      CAPTURE(collective);
-      CAPTURE(yaw);
+    for (const Eigen::Vector2d roll_pitch :
+         {Eigen::Vector2d(0.03, -0.02), Eigen::Vector2d(0.8, 0.3),
+          Eigen::Vector2d(3., 0.)}) {
+      for (const double yaw : {-0.5, -0.12, -0.02, 0.02, 0.12, 0.5}) {
+        const Eigen::Vector4d demand(collective, roll_pitch.x(), roll_pitch.y(),
+                                     yaw);
+        const Eigen::VectorXd thrusts =
+            allocateByPriority(allocation, rotors, demand);
+        CAPTURE(collective);
+        CAPTURE(roll_pitch.transpose());
+        CAPTURE(yaw);
 
-      // Thrust, roll and pitch exactly as asked; yaw a fraction k of it.
-      const Eigen::Vector4d produced = effect * thrusts;
-      CHECK(produced.head<3>().isApprox(demand.head<3>(), 1e-9));
-      const double k = produced[3] / yaw;
-      CHECK(k >= -1e-12);
-      CHECK(k <= 1. + 1e-12);
+        const Eigen::VectorXd lift = allocation.col(0) * collective;
+        const Eigen::VectorXd tilt = allocation.col(1) * roll_pitch.x() +
+                                     allocation.col(2) * roll_pitch.y();
+        const Eigen::VectorXd yaw_share = allocation.col(3) * yaw;
 
-      // Literally A (T, roll, pitch, 0) + k A (0, 0, 0, yaw).
-      Eigen::Vector4d without_yaw     = demand;
-      without_yaw[3]                  = 0.;
-      const Eigen::VectorXd base      = allocation * without_yaw;
-      const Eigen::VectorXd yaw_share = allocation.col(3) * yaw;
-      CHECK((thrusts - (base + k * yaw_share)).norm() < 1e-9);
+        if (!fits(lift)) {
+          // A thrust the rotors can't make: no torque is added to it.
+          CHECK((thrusts - lift).norm() < 1e-9);
+          ++lift_out_of_reach;
+          continue;
+        }
 
-      const bool base_fits =
-          base.minCoeff() >= 0. && base.maxCoeff() <= max_thrust;
-      if (!base_fits) {
-        // Nothing to give: the demand is out of reach before any yaw.
-        CHECK(k == doctest::Approx(0.));
-        ++out_of_reach;
-        continue;
-      }
+        // Thrust exactly; roll and pitch one fraction of what was asked, so
+        // the torque keeps its direction; yaw another.
+        const Eigen::Vector4d produced = effect * thrusts;
+        CHECK(produced[0] == doctest::Approx(collective));
+        const double k_tilt = produced[1] / roll_pitch.x();
+        CHECK(produced[2] == doctest::Approx(k_tilt * roll_pitch.y()));
+        const double k_yaw = produced[3] / yaw;
+        CHECK(k_tilt >= -1e-12);
+        CHECK(k_tilt <= 1. + 1e-12);
+        CHECK(k_yaw >= -1e-12);
+        CHECK(k_yaw <= 1. + 1e-12);
+        CHECK((thrusts - (lift + k_tilt * tilt + k_yaw * yaw_share)).norm() <
+              1e-9);
+        CHECK(fits(thrusts));
 
-      // Within every rotor's range...
-      CHECK(thrusts.minCoeff() >= -1e-9);
-      CHECK(thrusts.maxCoeff() <= max_thrust + 1e-9);
-      // ...and the most yaw that is: all of it, or a rotor pinned at a limit
-      // that any more yaw would push past.
-      if (k < 1. - 1e-9) {
-        const Eigen::VectorXd more = base + (k + 1e-6) * yaw_share;
-        CHECK((more.minCoeff() < 0. || more.maxCoeff() > max_thrust));
-        ++(more.minCoeff() < 0. ? pinned_at_zero : pinned_at_max);
-      } else {
-        ++full_yaw;
+        // Each the most that fits: all of it, or any more pushes a rotor out
+        // of range. Yaw can still fit beside a roll/pitch pinned at a limit,
+        // if it moves the pinned rotor away from it.
+        const Eigen::VectorXd tilted = lift + k_tilt * tilt;
+        if (k_tilt < 1. - 1e-9) {
+          CHECK_FALSE(fits(lift + (k_tilt + 1e-6) * tilt));
+        }
+        if (k_yaw < 1. - 1e-9) {
+          CHECK_FALSE(fits(tilted + (k_yaw + 1e-6) * yaw_share));
+        }
+        if (k_tilt < 1. - 1e-9) {
+          ++tilt_scaled;
+        } else if (k_yaw < 1. - 1e-9) {
+          ++yaw_scaled;
+        } else {
+          ++all_of_it;
+        }
       }
     }
   }
 
-  CHECK(full_yaw > 0);
-  CHECK(pinned_at_zero > 0);
-  CHECK(pinned_at_max > 0);
-  CHECK(out_of_reach > 0);
+  CHECK(all_of_it > 0);
+  CHECK(yaw_scaled > 0);
+  CHECK(tilt_scaled > 0);
+  CHECK(lift_out_of_reach > 0);
+}
+
+TEST_CASE("too much roll gives way instead of climbing or reversing yaw") {
+  // The case clipping each rotor got wrong: at hover, 3 N m of roll asks one
+  // rotor for negative thrust. Clipped, collective rose 40% and yaw reversed.
+  const std::vector<Rotor> rotors = plusLayout();
+  const Eigen::Vector4d    demand(6.67, 3., 0., 0.05);
+
+  const Eigen::VectorXd thrusts =
+      allocateByPriority(thrustAllocation(rotors), rotors, demand);
+  const Eigen::Vector4d produced = plusLayoutEffect() * thrusts;
+  CHECK(produced[0] == doctest::Approx(6.67));
+  CHECK(produced[1] > 0.);
+  CHECK(produced[1] < 3.);
+  CHECK(produced[2] == doctest::Approx(0.).epsilon(1e-9));
+  CHECK(produced[3] >= -1e-12);
+}
+
+TEST_CASE("a rotor's thrust comes from its speed, not its command") {
+  Rotor rotor = rotorAt(kArm, 0., Spin::kClockwise);
+  rotor.motor.setCommand(500.);
+  // Commanded but not yet spun up: no thrust.
+  CHECK(rotor.thrust() == doctest::Approx(0.));
+  CHECK(rotor.thrustOverStep() == doctest::Approx(0.));
+
+  rotor.motor.step(0.005);
+  const double speed = rotor.motor.speed();
+  CHECK(speed > 0.);
+  CHECK(speed < 500.);
+  CHECK(rotor.thrust() == doctest::Approx(kThrustCoeff * speed * speed));
+  // Averaged over the step it was still spinning up through: less than now.
+  CHECK(rotor.thrustOverStep() > 0.);
+  CHECK(rotor.thrustOverStep() < rotor.thrust());
+}
+
+TEST_CASE("a layout that can't torque about every axis is refused") {
+  // All four on the x axis: nothing to roll with.
+  const std::vector<Rotor> inline_rotors = {
+      rotorAt(0.3, 0., Spin::kClockwise),
+      rotorAt(0.1, 0., Spin::kCounterClockwise),
+      rotorAt(-0.1, 0., Spin::kClockwise),
+      rotorAt(-0.3, 0., Spin::kCounterClockwise),
+  };
+  CHECK_THROWS_AS(thrustAllocation(inline_rotors), std::invalid_argument);
 }
