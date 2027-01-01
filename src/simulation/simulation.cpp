@@ -3,7 +3,7 @@
 #include <shaders.h>
 #include <volasim/comms/frame_registry.h>
 #include <volasim/comms/frames.h>
-#include <volasim/comms/topics.h>
+#include <volasim/comms/interface.h>
 #include <volasim/simulation/simulation.h>
 #include <volasim/vehicles/drone.h>
 #include <volasim_msgs/Transform.pb.h>
@@ -21,6 +21,8 @@
 #include <cmath>
 #include <glm/ext/matrix_clip_space.hpp>
 #include <glm/gtc/type_ptr.hpp>
+#include <iterator>
+#include <optional>
 
 #include <stdexcept>
 
@@ -52,6 +54,19 @@ void fillTransform(volasim_msgs::TransformStamped* tf, int64_t stamp_ns,
   rot->set_y(q.y);
   rot->set_z(q.z);
   rot->set_w(q.w);
+}
+
+std::string droneLabel(const SimBody& body) {
+  return "drone " + std::to_string(body.vehicle_id) + " (" +
+         body.entity->getName() + ")";
+}
+
+// Yaw of the drone's heading frame, which is what goals and commands use: the
+// body frame with the mesh's yaw offset taken back out.
+float headingYaw(const glm::quat& rotation, const glm::quat& yaw_offset) {
+  const glm::quat q = rotation * glm::inverse(yaw_offset);
+  return std::atan2(2.F * ((q.w * q.z) + (q.x * q.y)),
+                    1.F - (2.F * ((q.y * q.y) + (q.z * q.z))));
 }
 
 }  // namespace
@@ -152,6 +167,10 @@ SDL_AppResult Simulation::initSDL(void** appstate, int argc, char* argv[],
   report_rates_         = args.report_rates;
   interpolate_          = args.interpolate;
 
+  command_watchdog_ = CommandWatchdog(
+      std::chrono::duration_cast<CommandWatchdog::Clock::duration>(
+          std::chrono::duration<double, std::milli>(args.cmd_timeout_ms)));
+
   shape_shader_ = Shader(shaders::mesh_vert, shaders::mesh_frag);
 
   // parser populates the scene graph under world_ and returns any depth sensors.
@@ -195,6 +214,16 @@ SDL_AppResult Simulation::initSDL(void** appstate, int argc, char* argv[],
   // default camera target to the first dynamic object; else focus the origin
   if (!sim_bodies.empty()) {
     camera().setTarget(sim_bodies.front().entity);
+  }
+
+  // Every drone starts with its motors off: nothing is flying it yet.
+  {
+    std::lock_guard<std::mutex> lock(input_mtx_);
+    for (const SimBody& sb : sim_bodies) {
+      command_watchdog_.track(sb.vehicle_id);
+      std::cout << "[volasim] " << droneLabel(sb)
+                << ": waiting for a controller, motors off\n";
+    }
   }
 
   setSimState();
@@ -326,8 +355,13 @@ SDL_AppResult Simulation::update(void* appstate) {
   glUseProgram(shape_shader_.getID());
   overlay_renderer_.draw(view_mat, proj_mat, shape_shader_, *poses);
 
-  collectGuiItems();
-  gui_.draw(gui_layers_, gui_feeds_);
+  collectGuiItems(*poses);
+  const std::optional<volasim::gui::GoalRequest> request =
+      gui_.draw(gui_layers_, gui_feeds_, gui_drones_);
+  if (request) {
+    requestGoal(request->drone_id,
+                {request->x, request->y, request->z, request->yaw});
+  }
 
   SDL_GL_SwapWindow(window_);
 
@@ -388,20 +422,57 @@ void Simulation::quitSDL(void* appstate, SDL_AppResult result) {
   SDL_Quit();
 }
 
-void Simulation::setInputs(const std::string& buffer) {
+void Simulation::setInput(uint32_t drone_id, const std::string& buffer) {
   std::lock_guard<std::mutex> lock(input_mtx_);
+
+  if (!command_watchdog_.received(drone_id, CommandWatchdog::Clock::now())) {
+    if (warned_unknown_drones_.insert(drone_id).second) {
+      std::cerr << "[volasim] dropping commands for drone " << drone_id
+                << ": no such drone\n";
+    }
+    return;
+  }
 
   // Only the newest command matters; the physics thread applies it on its next
   // step rather than reaching into the dynamics from the comms thread.
-  pending_input_     = buffer;
-  has_pending_input_ = true;
+  pending_inputs_[drone_id] = buffer;
+}
+
+bool Simulation::requestGoal(uint32_t drone_id, const GoalPose& pose) {
+  const std::vector<SimBody>& sim_bodies = physics_interface_.dynamicBodies();
+  const bool                  known      = std::any_of(
+      sim_bodies.begin(), sim_bodies.end(),
+      [drone_id](const SimBody& sb) { return sb.vehicle_id == drone_id; });
+
+  if (!known) {
+    std::lock_guard<std::mutex> lock(input_mtx_);
+    if (warned_unknown_drones_.insert(drone_id).second) {
+      std::cerr << "[volasim] dropping goals for drone " << drone_id
+                << ": no such drone\n";
+    }
+    return false;
+  }
+
+  if (!isFinite(pose)) {
+    std::cerr << "[volasim] drone " << drone_id
+              << ": ignoring a goal that isn't finite\n";
+    return false;
+  }
+
+  goals_.set(drone_id, pose);
+  return true;
+}
+
+bool Simulation::commandStale(uint32_t drone_id) {
+  std::lock_guard<std::mutex> lock(input_mtx_);
+  return command_watchdog_.stale(drone_id);
 }
 
 void Simulation::submitOverlay(const std::string& topic, TrajectoryData data) {
   overlay_renderer_.submit(topic, std::move(data));
 }
 
-void Simulation::collectGuiItems() {
+void Simulation::collectGuiItems(const WorldSnapshot& poses) {
   gui_layers_.clear();
   overlay_renderer_.forEachDrawable([this](const std::string& topic,
                                            OverlayDrawable&   drawable) {
@@ -417,26 +488,77 @@ void Simulation::collectGuiItems() {
     gui_feeds_.push_back({feed.name().c_str(), feed.texture(), feed.width(),
                           feed.height(), &feed.open});
   }
+
+  gui_drones_.clear();
+  for (const SimBody& sb : physics_interface_.dynamicBodies()) {
+    const Transform* pose = poses.find(sb.entity->getID());
+    const Transform& transform =
+        pose != nullptr ? *pose : sb.entity->getLocalTransform();
+
+    volasim::gui::Drone drone;
+    drone.id       = sb.vehicle_id;
+    drone.name     = sb.entity->getName().c_str();
+    drone.position = {transform.position.x, transform.position.y,
+                      transform.position.z};
+    drone.yaw =
+        headingYaw(transform.rotation, sb.entity->getDynamics().getYawOffset());
+    drone.stale = commandStale(sb.vehicle_id);
+
+    if (const std::optional<DroneGoal> goal = goals_.current(sb.vehicle_id)) {
+      drone.has_goal = true;
+      drone.goal = {goal->pose.x, goal->pose.y, goal->pose.z, goal->pose.yaw};
+    }
+
+    gui_drones_.push_back(drone);
+  }
 }
 
 void Simulation::applyPendingInput() {
-  std::string buffer;
+  std::unordered_map<uint32_t, std::string> inputs;
+  std::vector<CommandWatchdog::Change>      changes;
 
   {
     std::lock_guard<std::mutex> lock(input_mtx_);
-    if (!has_pending_input_) {
-      return;
+    inputs.swap(pending_inputs_);
+    changes = command_watchdog_.update(CommandWatchdog::Clock::now());
+    // Already too old when this step picked it up. A drone that was stale
+    // before has no transition left to zero it, so the input is dropped here.
+    for (auto it = inputs.begin(); it != inputs.end();) {
+      it =
+          command_watchdog_.stale(it->first) ? inputs.erase(it) : std::next(it);
     }
-    buffer.swap(pending_input_);
-    has_pending_input_ = false;
   }
 
   const std::vector<SimBody>& sim_bodies = physics_interface_.dynamicBodies();
-  if (sim_bodies.empty()) {
-    return;
+
+  for (const SimBody& sb : sim_bodies) {
+    const auto input = inputs.find(sb.vehicle_id);
+    if (input != inputs.end()) {
+      sb.entity->getDynamics().setInput(input->second);
+    }
   }
 
-  sim_bodies.front().entity->getDynamics().setInput(buffer);
+  for (const CommandWatchdog::Change& change : changes) {
+    const auto body = std::find_if(sim_bodies.begin(), sim_bodies.end(),
+                                   [&change](const SimBody& sb) {
+                                     return sb.vehicle_id == change.drone_id;
+                                   });
+    if (body == sim_bodies.end()) {
+      continue;
+    }
+
+    if (change.stale) {
+      body->entity->getDynamics().setInput(Eigen::VectorXd::Zero(4));
+      std::cout << "[volasim] " << droneLabel(*body) << ": no command for "
+                << std::chrono::duration<double, std::milli>(
+                       command_watchdog_.timeout())
+                       .count()
+                << " ms, motors off\n";
+    } else {
+      std::cout << "[volasim] " << droneLabel(*body)
+                << ": controller commands arriving\n";
+    }
+  }
 }
 
 void Simulation::setSimState() {

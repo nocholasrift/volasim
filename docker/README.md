@@ -9,17 +9,16 @@ GPU/OpenGL window), and the two sides talk over ZMQ.
   ┌────────────────┐                    ┌──────────────────────────────┐
   │ volasim         │                   │  vola_ros_bridge              │
   │  PUB  *:5556 ───┼─── state ────────▶│   SUB connect :5556           │
-  │  SUB  :5557 ◀───┼─── thrust ────────┤   PUB  bind  *:5557           │
+  │  SUB  *:5557 ◀──┼─── thrust ────────┤   PUB connect :5557           │
   └────────────────┘                    │        ▲   ROS2 topics/DDS    │
                                          │        ▼   (never leaves box) │
                                          │  lee_control_node             │
                                          └──────────────────────────────┘
 ```
 
-- **State (5556):** sim binds on the host; the bridge connects out. The
-  container reaches the host via `VOLASIM_SIM_HOST` (`host.docker.internal`).
-- **Thrust (5557):** the bridge binds; the sim connects to `localhost:5557`.
-  Compose publishes the port so the host's `localhost:5557` forwards in.
+- **State (5556) and thrust (5557):** the sim binds both on the host; the
+  bridge connects out to each. The container reaches the host via
+  `VOLASIM_SIM_HOST` (`host.docker.internal`), so compose publishes no ports.
 - **bridge ↔ controller:** ordinary ROS2 topics over DDS, entirely inside the
   container. Nothing DDS-related is exposed to the host.
 

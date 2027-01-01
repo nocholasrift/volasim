@@ -1,5 +1,9 @@
-#include "lee_control_zmq.h"
+#include "lee_control.h"
+#include "drone_id.h"
+#include "zmq_topic.h"
 
+#include <volasim/comms/frames.h>
+#include <volasim/comms/interface.h>
 #include <volasim_msgs/DroneState.pb.h>
 #include <volasim_msgs/Thrust.pb.h>
 #include <volasim_msgs/Trajectory.pb.h>
@@ -7,13 +11,14 @@
 #include <algorithm>
 #include <cmath>
 #include <csignal>
+#include <cstdlib>
+#include <iostream>
+#include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 namespace {
-
-// The frame volasim-recorder publishes the drone pose in.
-const std::string kFrame = "drone_0/odom";
 
 double deg(double rad) {
   return rad * 180. / M_PI;
@@ -30,19 +35,15 @@ double angleDeg(const Eigen::Vector3d& a, const Eigen::Vector3d& b) {
   return deg(std::acos(std::clamp(a.dot(b), -1., 1.)));
 }
 
-bool ends_with(const std::string& s, const std::string& suffix) {
-  return s.size() >= suffix.size() &&
-         s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
-}
-
 }  // namespace
 
-LeeControlZmq::LeeControlZmq(double control_dt)
-    : ctx_(1),
+LeeControl::LeeControl(std::uint32_t drone_id, double control_dt)
+    : drone_id_(drone_id),
+      frame_(volasim::frames::odom(drone_id)),
+      ctx_(1),
       state_sub_(ctx_, zmq::socket_type::sub),
-      cmd_pub_(ctx_, "/lee_control/thrust",
-               blackbox::Publisher::Framing::Payload),
-      cmd_pos_pull_(ctx_, zmq::socket_type::pull),
+      cmd_pub_(ctx_, volasim::topics::cmd(drone_id),
+               blackbox::Publisher::Framing::TopicAndPayload),
       traj_sub_(ctx_, zmq::socket_type::sub),
       control_dt_(control_dt) {
   params_["kp"]       = 3.5;
@@ -59,33 +60,39 @@ LeeControlZmq::LeeControlZmq(double control_dt)
   controller_.loadParams(params_);
 }
 
-LeeControlZmq::~LeeControlZmq() {
+LeeControl::~LeeControl() {
   stop();
 }
 
-void LeeControlZmq::run() {
-  state_sub_.connect("ipc:///tmp/volasim_state");
-  state_sub_.set(zmq::sockopt::subscribe, "");
+void LeeControl::run() {
+  using volasim::endpoints::connectAddress;
+  using volasim::endpoints::Socket;
+
+  // This drone's state only.
+  state_sub_.connect(connectAddress(Socket::kState));
+  state_sub_.set(zmq::sockopt::subscribe, volasim::topics::state(drone_id_));
   state_sub_.set(zmq::sockopt::rcvtimeo, 100);
 
-  cmd_pub_.bind("tcp://*:5557");
+  cmd_pub_.connect(connectAddress(Socket::kCmd));
 
-  cmd_pos_pull_.bind("ipc:///tmp/volasim_cmd_pos");
-  cmd_pos_pull_.bind("tcp://*:5558");
-  cmd_pos_pull_.set(zmq::sockopt::rcvtimeo, 0);
-
-  traj_sub_.connect("ipc:///tmp/volasim_traj");
-  traj_sub_.connect("tcp://localhost:5560");
-  traj_sub_.set(zmq::sockopt::subscribe, "");
+  for (const std::string& address :
+       volasim::endpoints::bindAddresses(Socket::kControl)) {
+    traj_sub_.bind(address);
+  }
+  traj_sub_.set(zmq::sockopt::subscribe,
+                volasim::topics::trajectory(drone_id_));
   traj_sub_.set(zmq::sockopt::rcvtimeo, 100);
 
   running_     = true;
   recv_thread_ = std::thread([this] { receiveLoop(); });
   traj_thread_ = std::thread([this] { pollTrajectory(); });
+  BLACKBOX_INFO << "flying drone " << drone_id_
+                << " along whatever trajectory a planner sends";
+
   controlLoop();
 }
 
-void LeeControlZmq::stop() {
+void LeeControl::stop() {
   running_ = false;
   if (recv_thread_.joinable()) {
     recv_thread_.join();
@@ -95,57 +102,53 @@ void LeeControlZmq::stop() {
   }
 }
 
-void LeeControlZmq::receiveLoop() {
+void LeeControl::receiveLoop() {
+  std::string    topic;
+  zmq::message_t payload;
   while (running_.load()) {
-    zmq::message_t topic_frame;
-    auto           result = state_sub_.recv(topic_frame);
-    if (!result.has_value()) {
+    if (!receiveTopicAndPayload(state_sub_, topic, payload)) {
       continue;
     }
 
-    std::string topic(static_cast<const char*>(topic_frame.data()),
-                      topic_frame.size());
-
-    if (!state_sub_.get(zmq::sockopt::rcvmore)) {
+    const auto parsed = volasim::topics::parse(topic);
+    if (!parsed) {
       continue;
     }
 
-    zmq::message_t data_frame;
-    (void)state_sub_.recv(data_frame);
-
-    if (!ends_with(topic, "/state")) {
-      continue;
-    }
-
-    volasim_msgs::DroneState drone_state;
-    if (!drone_state.ParseFromArray(data_frame.data(),
-                                    static_cast<int>(data_frame.size()))) {
-      continue;
-    }
-
-    const auto&        odom = drone_state.odom();
-    Eigen::Quaterniond q(odom.orientation().w(), odom.orientation().x(),
-                         odom.orientation().y(), odom.orientation().z());
-
-    std::lock_guard<std::mutex> lock(state_mtx_);
-    state_.pos = {odom.position().x(), odom.position().y(),
-                  odom.position().z()};
-    state_.vel = {odom.linvel().x(), odom.linvel().y(), odom.linvel().z()};
-    state_.w   = {odom.angvel().x(), odom.angvel().y(), odom.angvel().z()};
-    state_.rot = q.toRotationMatrix();
-
-    if (!initialized_.load()) {
-      initialized_ = true;
-      BLACKBOX_INFO << "state received, position: " << state_.pos.transpose();
+    if (parsed->stream == "state") {
+      handleState(payload);
     }
   }
 }
 
-void LeeControlZmq::pollTrajectory() {
+void LeeControl::handleState(const zmq::message_t& payload) {
+  volasim_msgs::DroneState drone_state;
+  if (!drone_state.ParseFromArray(payload.data(),
+                                  static_cast<int>(payload.size()))) {
+    return;
+  }
+
+  const auto&        odom = drone_state.odom();
+  Eigen::Quaterniond q(odom.orientation().w(), odom.orientation().x(),
+                       odom.orientation().y(), odom.orientation().z());
+
+  std::lock_guard<std::mutex> lock(state_mtx_);
+  state_.pos = {odom.position().x(), odom.position().y(), odom.position().z()};
+  state_.vel = {odom.linvel().x(), odom.linvel().y(), odom.linvel().z()};
+  state_.w   = {odom.angvel().x(), odom.angvel().y(), odom.angvel().z()};
+  state_.rot = q.toRotationMatrix();
+
+  if (!initialized_.load()) {
+    initialized_ = true;
+    BLACKBOX_INFO << "state received, position: " << state_.pos.transpose();
+  }
+}
+
+void LeeControl::pollTrajectory() {
+  std::string    topic;
+  zmq::message_t msg;
   while (running_.load()) {
-    zmq::message_t msg;
-    auto           result = traj_sub_.recv(msg);
-    if (!result.has_value()) {
+    if (!receiveTopicAndPayload(traj_sub_, topic, msg)) {
       continue;
     }
 
@@ -200,38 +203,15 @@ void LeeControlZmq::pollTrajectory() {
   }
 }
 
-void LeeControlZmq::pullDesiredState() {
-  zmq::message_t cmd_msg;
-  if (cmd_pos_pull_.recv(cmd_msg).has_value()) {
-    volasim_msgs::DroneState cmd_state;
-    if (cmd_state.ParseFromArray(cmd_msg.data(),
-                                 static_cast<int>(cmd_msg.size()))) {
-      blackbox::record("/lee_control/waypoint", cmd_state);
-      const auto&     pos = cmd_state.odom().position();
-      Eigen::Vector3d target(pos.x(), pos.y(), pos.z());
-
-      vola::state_t local;
-      {
-        std::lock_guard<std::mutex> lock(state_mtx_);
-        local = state_;
-      }
-
-      auto minjerk = traj_gen_.get_trajectory(local.pos, target, 2.0);
-      drawTrajectory(minjerk);
-      {
-        std::lock_guard<std::mutex> lock(traj_mtx_);
-        active_traj_ = minjerk;
-        traj_start_  = std::chrono::steady_clock::now();
-        ++traj_seq_;
-      }
-      traj_set_ = true;
-      BLACKBOX_INFO << "waypoint received, min-jerk trajectory to "
-                    << target.transpose();
-    }
-  }
+// Zero thrust and torque. The sim cuts the motors of a drone whose commands
+// stop, so a controller with nothing to fly yet still sends this: it keeps the
+// sim reporting a connected controller instead of a dead one.
+void LeeControl::sendIdle() {
+  volasim_msgs::Thrust idle;
+  cmd_pub_.send(idle);
 }
 
-void LeeControlZmq::controlLoop() {
+void LeeControl::controlLoop() {
   auto next = std::chrono::steady_clock::now();
   auto step = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
       std::chrono::duration<double>(control_dt_));
@@ -242,11 +222,8 @@ void LeeControlZmq::controlLoop() {
 
     last_tick_ = now;
 
-    if (initialized_.load()) {
-      pullDesiredState();
-    }
-
     if (!initialized_.load() || !traj_set_.load()) {
+      sendIdle();
       next += step;
       std::this_thread::sleep_until(next);
       continue;
@@ -291,7 +268,7 @@ void LeeControlZmq::controlLoop() {
   }
 }
 
-void LeeControlZmq::drawTrajectory(const vola::trajectory_t& traj) {
+void LeeControl::drawTrajectory(const vola::trajectory_t& traj) {
   if (traj.states.empty()) {
     return;
   }
@@ -300,13 +277,13 @@ void LeeControlZmq::drawTrajectory(const vola::trajectory_t& traj) {
   for (const auto& s : traj.states) {
     path.push_back(s.pos);
   }
-  blackbox::Scene scene(kFrame);
+  blackbox::Scene scene(frame_);
   scene.line(path, blackbox::color::cyan, 0.03)
       .sphere(path.back(), 0.2, blackbox::color::green);
   blackbox::draw("/lee_control/trajectory", scene);
 }
 
-void LeeControlZmq::recordTick(const tick_t& tick) {
+void LeeControl::recordTick(const tick_t& tick) {
   const vola::state_t&     desired = tick.desired;
   const vola::state_t&     local   = tick.local;
   const vola::lee_debug_t& dbg     = tick.dbg;
@@ -400,13 +377,13 @@ void LeeControlZmq::recordTick(const tick_t& tick) {
        {"hw_z", dbg.h_w.z()}},
       tick.stamp_ns);
 
-  blackbox::Scene scene(kFrame);
+  blackbox::Scene scene(frame_);
   scene.sphere(desired.pos, 0.12, blackbox::color::yellow)
       .line(std::vector<Eigen::Vector3d>{local.pos, desired.pos},
             blackbox::color::red, 0.02);
   blackbox::draw("/lee_control/desired", scene, tick.stamp_ns);
 
-  blackbox::Scene attitude(kFrame);
+  blackbox::Scene attitude(frame_);
   attitude
       .line(std::vector<Eigen::Vector3d>{local.pos, local.pos + 0.5 * dbg.b3d},
             blackbox::color::orange, 0.02)
@@ -415,7 +392,7 @@ void LeeControlZmq::recordTick(const tick_t& tick) {
   blackbox::draw("/lee_control/attitude", attitude, tick.stamp_ns);
 }
 
-void LeeControlZmq::logEvents(const tick_t& tick) {
+void LeeControl::logEvents(const tick_t& tick) {
   if (!has_prev_tick_) {
     return;
   }
@@ -445,17 +422,51 @@ void LeeControlZmq::logEvents(const tick_t& tick) {
 }
 
 namespace {
-LeeControlZmq* g_controller = nullptr;
-void           signal_handler(int) {
+LeeControl* g_controller = nullptr;
+void        signal_handler(int) {
   if (g_controller) {
     g_controller->requestStop();
   }
 }
 }  // namespace
 
-int main() {
-  blackbox::init("lee_control_zmq");
-  LeeControlZmq controller;
+namespace {
+
+[[noreturn]] void usage(const std::string& error) {
+  std::cerr << "volasim-lee-control: " << error << "\n"
+            << "usage: volasim-lee-control [--drone-id N]\n";
+  std::exit(2);
+}
+
+std::uint32_t parseDroneId(int argc, char* argv[]) {
+  std::uint32_t drone_id = 0;
+  for (int i = 1; i < argc; ++i) {
+    const std::string arg = argv[i];
+    if (arg != "--drone-id") {
+      usage("unknown option " + arg);
+    }
+    if (i + 1 >= argc) {
+      usage(arg + " needs a value");
+    }
+
+    const std::string                  value = argv[++i];
+    const std::optional<std::uint32_t> id    = volasim::parseDroneId(value);
+    if (!id) {
+      usage("--drone-id expects a drone id (0 to 4294967295), got '" + value +
+            "'");
+    }
+    drone_id = *id;
+  }
+  return drone_id;
+}
+
+}  // namespace
+
+int main(int argc, char* argv[]) {
+  const std::uint32_t drone_id = parseDroneId(argc, argv);
+
+  blackbox::init("volasim-lee-control");
+  LeeControl controller(drone_id);
   g_controller = &controller;
   std::signal(SIGINT, signal_handler);
   std::signal(SIGTERM, signal_handler);

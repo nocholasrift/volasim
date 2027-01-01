@@ -8,7 +8,9 @@
 #include <volasim/sensors/sensor_handoff.h>
 #include <volasim/simulation/camera.h>
 #include <volasim/simulation/camera_feed.h>
+#include <volasim/simulation/command_watchdog.h>
 #include <volasim/simulation/entity.h>
+#include <volasim/simulation/goal_board.h>
 #include <volasim/simulation/input_manager.h>
 #include <volasim/simulation/loop_pacer.h>
 #include <volasim/simulation/overlay_renderer.h>
@@ -28,6 +30,7 @@
 #include <cstdint>
 #include <list>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -53,7 +56,17 @@ class Simulation {
   bool isRunning() { return is_running_.load(); }
 
   void setSimState();
-  void setInputs(const std::string& buffer);
+
+  // Queues the newest command for one drone; the physics thread applies it
+  // before its next step. A command for a drone that doesn't exist is dropped.
+  void setInput(uint32_t drone_id, const std::string& buffer);
+
+  // Makes `pose` the drone's current goal. Returns false, changing nothing, for
+  // a drone that doesn't exist.
+  bool requestGoal(uint32_t drone_id, const GoalPose& pose);
+
+  // The current goals, for the comms thread to publish.
+  GoalBoard& goals() { return goals_; }
 
   void submitOverlay(const std::string& topic, TrajectoryData data);
 
@@ -91,17 +104,20 @@ class Simulation {
   // Steps physics at a fixed rate on its own thread until the sim stops.
   void physicsLoop();
 
-  // Hands the newest command from the comms thread to the dynamics. Physics
+  // Hands the newest command per drone from the comms thread to the dynamics,
+  // and cuts the motors of any drone whose commands have stopped. Physics
   // thread only — nothing else may touch a DynamicObject while it is stepping.
   void applyPendingInput();
+
+  [[nodiscard]] bool commandStale(uint32_t drone_id);
 
   // Composes the fixed base_link -> sensor edges into static_tf_ once, during
   // load, while nothing else touches the scene graph.
   void buildStaticTransforms();
 
-  // Refreshes the GUI's view of the scene: what can be toggled and which
-  // camera feeds exist. Render thread only.
-  void collectGuiItems();
+  // Refreshes the GUI's view of the scene: what can be toggled, which camera
+  // feeds exist, and where each drone is. Render thread only.
+  void collectGuiItems(const WorldSnapshot& poses);
 
   static constexpr uint8_t kMouseRightClick  = 1;
   static constexpr uint8_t kMouseMiddleClick = 2;
@@ -146,9 +162,15 @@ class Simulation {
 
   bool interpolate_{false};
 
-  std::mutex  input_mtx_;
-  std::string pending_input_;
-  bool        has_pending_input_{false};
+  // Guards the pending commands, the watchdog, and the set of drones already
+  // warned about.
+  std::mutex                                input_mtx_;
+  std::unordered_map<uint32_t, std::string> pending_inputs_;
+  CommandWatchdog command_watchdog_{std::chrono::milliseconds(250)};
+  // Commands and goals for an unknown drone are dropped, with one warning each.
+  std::set<uint32_t> warned_unknown_drones_;
+
+  GoalBoard goals_;
 
   EventDispatcher&  event_handler_;
   PhysicsInterface& physics_interface_;
@@ -171,6 +193,7 @@ class Simulation {
   volasim::gui::Gui                gui_;
   std::vector<volasim::gui::Layer> gui_layers_;
   std::vector<volasim::gui::Feed>  gui_feeds_;
+  std::vector<volasim::gui::Drone> gui_drones_;
 
   SimState sim_state_;
 

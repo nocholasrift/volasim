@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.20)
 project(volasim C CXX)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
@@ -109,14 +109,14 @@ endif()
 enable_testing()
 add_subdirectory(tests)
 
+# The assets go next to the executable: when the sim is started from a
+# directory with no definitions/ of its own, it runs from there (asset_root.h).
 add_custom_target(copy_assets
-  COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/definitions ${CMAKE_CURRENT_BINARY_DIR}/definitions
+  COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/definitions ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/definitions
 )
 add_dependencies(volasim copy_assets)
 
-
-add_custom_target(copy_scripts
-  COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/scripts/run_standalone.sh ${CMAKE_BINARY_DIR}/run_standalone.sh
-  COMMAND chmod +x ${CMAKE_BINARY_DIR}/run_standalone.sh
-)
-add_dependencies(lee_control_zmq copy_scripts)
+# build/setup.sh puts these on PATH as volasim, volasim-lee-control, ... so the
+# Procfile can name them instead of holding paths.
+include(cmake/volasim_add_to_path.cmake)
+volasim_add_to_path(volasim lee-control goto)

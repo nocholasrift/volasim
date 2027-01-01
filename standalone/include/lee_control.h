@@ -1,10 +1,11 @@
-#ifndef STANDALONE_LEE_CONTROL_ZMQ_H
-#define STANDALONE_LEE_CONTROL_ZMQ_H
+#ifndef STANDALONE_LEE_CONTROL_H
+#define STANDALONE_LEE_CONTROL_H
 
 #include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <mutex>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <unordered_map>
@@ -14,18 +15,21 @@
 #include <zmq.hpp>
 
 #include "lee_controller.h"
-#include "minjerk_generator.h"
 #include "types.h"
 
-class LeeControlZmq {
+// Flies one drone along whatever trajectory a planner sends it. It binds its
+// own trajectory input (Socket::kControl), so any planner can connect to it and
+// swapping planners needs no change here. It never reads goals: that's the
+// planner's job.
+class LeeControl {
  public:
-  LeeControlZmq(double control_dt = 0.01);
-  ~LeeControlZmq();
+  explicit LeeControl(std::uint32_t drone_id, double control_dt = 0.01);
+  ~LeeControl();
 
-  LeeControlZmq(LeeControlZmq&)                   = delete;
-  LeeControlZmq(LeeControlZmq&&)                  = delete;
-  LeeControlZmq& operator=(LeeControlZmq& other)  = delete;
-  LeeControlZmq& operator=(LeeControlZmq&& other) = delete;
+  LeeControl(LeeControl&)                   = delete;
+  LeeControl(LeeControl&&)                  = delete;
+  LeeControl& operator=(LeeControl& other)  = delete;
+  LeeControl& operator=(LeeControl&& other) = delete;
 
   void run();
   void stop();
@@ -46,18 +50,21 @@ class LeeControlZmq {
   };
 
   void receiveLoop();
+  void handleState(const zmq::message_t& payload);
   void controlLoop();
-  void pullDesiredState();
   void pollTrajectory();
+  void sendIdle();
   void drawTrajectory(const vola::trajectory_t& traj);
   void recordTick(const tick_t& tick);
   void logEvents(const tick_t& tick);
 
+  std::uint32_t drone_id_;
+  std::string   frame_;  // the drone's odom frame, for debug scenes
+
   zmq::context_t      ctx_;
-  zmq::socket_t       state_sub_;
-  blackbox::Publisher cmd_pub_;
-  zmq::socket_t       cmd_pos_pull_;
-  zmq::socket_t       traj_sub_;
+  zmq::socket_t       state_sub_;  // from the sim
+  blackbox::Publisher cmd_pub_;    // to the sim
+  zmq::socket_t       traj_sub_;   // bound; planners connect
 
   vola::state_t state_;
   std::mutex    state_mtx_;
@@ -67,7 +74,6 @@ class LeeControlZmq {
   std::atomic_bool running_{false};
 
   vola::LeeController controller_;
-  MinJerkGenerator    traj_gen_;
   vola::trajectory_t  active_traj_;
   uint64_t            traj_seq_ = 0;  // guarded by traj_mtx_
   std::mutex          traj_mtx_;

@@ -2,7 +2,9 @@
 
 #include <volasim/comms/frame_registry.h>
 #include <volasim/comms/frames.h>
-#include <volasim/comms/topics.h>
+#include <volasim/comms/interface.h>
+
+#include <cstdlib>
 
 using namespace volasim;
 
@@ -12,6 +14,84 @@ TEST_CASE("topic strings follow the drone/<id>/<stream> contract") {
   CHECK(topics::depth(7, "front") == "drone/7/front/depth");
   CHECK(topics::tf(7) == "drone/7/tf");
   CHECK(topics::tfStatic(7) == "drone/7/tf_static");
+}
+
+TEST_CASE("goal, cmd and trajectory topics follow the same contract") {
+  CHECK(topics::goal(7) == "drone/7/goal");
+  CHECK(topics::cmd(7) == "drone/7/cmd");
+  CHECK(topics::trajectory(7) == "drone/7/trajectory");
+}
+
+TEST_CASE("parsing a topic recovers the drone and the stream") {
+  // stream views into the topic, so the topic has to outlive it
+  const std::string topic = topics::cmd(12);
+  const auto        cmd   = topics::parse(topic);
+  REQUIRE(cmd);
+  CHECK(cmd->drone_id == 12);
+  CHECK(cmd->stream == "cmd");
+
+  // a stream can itself contain slashes
+  const std::string depth  = topics::depth(3, "front");
+  const auto        parsed = topics::parse(depth);
+  REQUIRE(parsed);
+  CHECK(parsed->drone_id == 3);
+  CHECK(parsed->stream == "front/depth");
+}
+
+TEST_CASE("parsing rejects anything that isn't drone/<id>/<stream>") {
+  for (const char* topic :
+       {"", "drone", "drone/", "drone/3", "drone/3/", "drone//cmd",
+        "drone/x/cmd", "drone/3x/cmd", "drone/-3/cmd", "drone/+3/cmd",
+        "drones/3/cmd", "sim/status", "drone/99999999999/cmd"}) {
+    CAPTURE(topic);
+    CHECK_FALSE(topics::parse(topic));
+  }
+}
+
+TEST_CASE("every socket is bound on both ipc and tcp") {
+  using endpoints::Socket;
+  for (const Socket socket : {Socket::kState, Socket::kSensors, Socket::kCmd,
+                              Socket::kViz, Socket::kControl}) {
+    const auto addresses = endpoints::bindAddresses(socket);
+    REQUIRE(addresses.size() == 2);
+    CHECK(addresses[0].rfind("ipc://", 0) == 0);
+    CHECK(addresses[1] ==
+          "tcp://*:" + std::to_string(endpoints::address(socket).tcp_port));
+  }
+}
+
+TEST_CASE("each socket has its own ipc path and tcp port") {
+  using endpoints::Socket;
+  const Socket all[] = {Socket::kState, Socket::kSensors, Socket::kCmd,
+                        Socket::kViz, Socket::kControl};
+  for (const Socket a : all) {
+    for (const Socket b : all) {
+      if (a == b) {
+        continue;
+      }
+      CHECK(std::string(endpoints::address(a).ipc) !=
+            endpoints::address(b).ipc);
+      CHECK(endpoints::address(a).tcp_port != endpoints::address(b).tcp_port);
+    }
+  }
+}
+
+TEST_CASE("nodes connect over ipc unless VOLASIM_SIM_HOST names the sim") {
+  using endpoints::Socket;
+  unsetenv("VOLASIM_SIM_HOST");
+  CHECK(endpoints::connectAddress(Socket::kCmd) ==
+        endpoints::address(Socket::kCmd).ipc);
+
+  // an empty value is the same as unset, not a host called ""
+  setenv("VOLASIM_SIM_HOST", "", 1);
+  CHECK(endpoints::connectAddress(Socket::kCmd) ==
+        endpoints::address(Socket::kCmd).ipc);
+
+  setenv("VOLASIM_SIM_HOST", "host.docker.internal", 1);
+  CHECK(endpoints::connectAddress(Socket::kCmd) ==
+        "tcp://host.docker.internal:" +
+            std::to_string(endpoints::address(Socket::kCmd).tcp_port));
+  unsetenv("VOLASIM_SIM_HOST");
 }
 
 TEST_CASE("two sensors on one drone get distinct depth topics") {

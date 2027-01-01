@@ -52,7 +52,7 @@ volasim renders a physics-driven world in OpenGL and streams the vehicle's state
 
 ### Prerequisites
 
-- CMake ≥ 3.16 and a C++17 compiler
+- CMake ≥ 3.20 and a C++17 compiler
 - [vcpkg](https://github.com/microsoft/vcpkg) (supplies protobuf, abseil, glm, and eigen)
 - OpenGL + GLUT
   - **Ubuntu:** `sudo apt install freeglut3-dev libgl1-mesa-dev libglu1-mesa-dev libasound2-dev libudev-dev`
@@ -72,15 +72,40 @@ cmake --build build -j
 
 ### Fly (standalone, no ROS)
 
-```bash
-./build/run_standalone.sh
-```
-
-This launches the simulator and the ZMQ Lee controller, then commands the drone to a waypoint. To send it somewhere else:
+The build writes `build/setup.sh`, which puts its executables on your `PATH` under a `volasim-` prefix (`lee-control` becomes `volasim-lee-control`), so they don't clash with another project's. The [`Procfile`](Procfile) in the repo root starts the sim, the Lee controller and a min-jerk planner, all by name. Run it with any Procfile runner:
 
 ```bash
-./build/Release/send_position <x> <y> <z>
+brew install overmind          # or: pip install honcho, or hivemind
+source build/setup.sh
+overmind start
 ```
+
+To skip the `source` in every new shell, add it to your shell profile:
+
+```bash
+echo "source $PWD/build/setup.sh" >> ~/.zshrc   # or ~/.bashrc
+```
+
+Set a goal in the sim window's **Command** pane. [overmind](https://github.com/DarthSim/overmind) puts every process in one pane, and `overmind restart planner` restarts just one after a rebuild. [hivemind](https://github.com/DarthSim/hivemind) and [honcho](https://github.com/nickstenning/honcho) read the same file, but only start and stop everything together.
+
+| Executable | Does |
+| --- | --- |
+| `volasim` | The simulator |
+| `volasim-lee-control` | Tracks whatever trajectory a planner sends it |
+| `volasim-goto` | The default planner: a min-jerk trajectory straight to each goal, no obstacle avoidance |
+
+#### Using your own planner
+
+This is for running without ROS. With ROS, run the bridge and connect to its topics instead.
+
+A planner hooks in with two things:
+
+1. **It speaks the wire contract.** It reads `drone/<id>/goal` and `drone/<id>/state` from the sim's state socket. It sends `drone/<id>/trajectory` (`Trajectory`) to the controller's input, and to the sim's viz socket to have it drawn. The messages are in [volasim-msgs](third_party/volasim-msgs); the addresses and topics are in [Interfaces](#-interfaces). Connect to them; never bind them.
+2. **It has a line in a Procfile.** Copy volasim's Procfile and change the `planner:` line to your executable. The line is a shell command, so give a path (`planner: $MY_BUILD/planner`) or a name on your `PATH`. How it gets on your `PATH` is up to your project.
+
+rfn3d's Procfile is an example: rfn3d's build writes its own `setup.sh`, and the line is `planner: planner_zmq`.
+
+To record a run, start `volasim-record` from [volasim-recorder](https://github.com/nocholasrift/volasim-recorder) in another terminal whenever you want, and stop it with Ctrl-C. It only connects, so it can come and go during a run. Open the `.mcap` in Foxglove.
 
 ### Fly (ROS 2)
 
@@ -92,12 +117,12 @@ ros2 topic pub --once /command_pos geometry_msgs/msg/Point "{x: 1.0, y: 2.0, z: 
 `scripts/run_ros1.sh` does the same for ROS 1. If you'd rather keep ROS in a container, see [`docker/README.md`](docker/README.md).
 
 > [!NOTE]
-> Run the simulator from the repository root, because asset paths in world files are relative.
+> Asset paths in world files are relative. The sim uses the working directory's `definitions/` when it has one (so a checkout's own assets win), and otherwise the copy the build puts next to the executable.
 
 ## 🧭 Usage
 
 ```text
-volasim [--world <file.xml>] [--physics-hz <rate>] [--interpolate] [--rates]
+volasim [--world <file.xml>] [--physics-hz <rate>] [--interpolate] [--rates] [--cmd-timeout <ms>]
 ```
 
 | Flag | Default | Description |
@@ -106,17 +131,35 @@ volasim [--world <file.xml>] [--physics-hz <rate>] [--interpolate] [--rates]
 | `--physics-hz` | `1000` | Physics step rate, independent of render FPS |
 | `--interpolate` | off | Blend rendered poses between physics steps |
 | `--rates` | off | Print the rate each loop actually achieves, once per second |
+| `--cmd-timeout` | `250` | Milliseconds without a command before a drone's motors are cut |
 
 **Controls:** right-drag to orbit, scroll to zoom, `Q` to quit.
 
 ## 🔌 Interfaces
 
-| Endpoint | Direction | Payload |
-| --- | --- | --- |
-| `tcp://*:5556` · `ipc:///tmp/volasim_state` | sim → out | Vehicle state, `tf`, `tf_static` |
-| `tcp://*:5559` · `ipc:///tmp/volasim_cloud` | sim → out | Depth point clouds |
-| `tcp://localhost:5557` | in → sim | Thrust + body torque command |
-| `tcp://localhost:5560` · `ipc:///tmp/volasim_traj` | in → sim | Trajectory overlay for visualization |
+This table is the whole contract for a node written outside volasim: connect to the address, use the topic, and send or parse the message from [volasim-msgs](third_party/volasim-msgs).
+
+The sim binds every socket; nodes only connect, so they can start, stop and restart in any order. Never bind one of these addresses from a node: two binds on one `ipc` path silently steal it from each other. Every message is multipart: a topic frame, then the payload. Subscribe by topic prefix, e.g. `drone/0/` for everything about drone 0. Use the `ipc` address on the same machine, or `tcp://<sim host>:<port>` from another one or from a container.
+
+| Socket | Address | Port | ZMQ type (sim side) | Topic | Payload | |
+| --- | --- | --- | --- | --- | --- | --- |
+| state | `ipc:///tmp/volasim_state` | 5556 | PUB | `drone/<id>/state` | `DroneState` | |
+| | | | | `drone/<id>/tf` | `TFMessage` | |
+| | | | | `drone/<id>/tf_static` | `TFMessage` | re-sent about once a second |
+| | | | | `drone/<id>/goal` | `Goal` | on change, and re-sent about once a second |
+| sensors | `ipc:///tmp/volasim_cloud` | 5559 | PUB | `drone/<id>/<sensor>/depth` | `DepthCamera`, then raw `uint16` depth as a third frame | |
+| cmd | `ipc:///tmp/volasim_cmd` | 5557 | SUB | `drone/<id>/cmd` | `Thrust` | collective thrust (N) + body torque (N·m) |
+| | | | | `drone/<id>/goal` | `Goal` | a goal request, as the Command pane makes |
+| viz | `ipc:///tmp/volasim_viz` | 5560 | SUB | `drone/<id>/trajectory` | `Trajectory` | drawn as an overlay |
+| control | `ipc:///tmp/volasim_control` | 5562 | SUB | `drone/<id>/trajectory` | `Trajectory` | `volasim-lee-control`'s input, bound by the controller, not the sim |
+
+Nodes that send connect a PUB socket; nodes that receive connect a SUB.
+
+These addresses, ports and topics are fixed: none will change or be removed, so it is safe to hard-code them. New sockets or topics may be added, on new ports.
+
+- **Goals:** the sim owns each drone's current goal, set from the Command pane or a `goal` request. It re-sends the goal about once a second, so a node started mid-run still gets it. A re-send is the same goal, so act on a goal only when its position or yaw differs from the one you have; sending a drone the goal it already has does nothing. Only planners act on goals; the controller just tracks the trajectory it is sent.
+- **Commands stop, motors stop:** a drone that gets no `cmd` for `--cmd-timeout` (250 ms by default) has its motors cut and drops. The sim window shows a red "no controller, motors off" banner, and the console logs each cutoff and recovery. A controller that commands slower than the timeout will see its drone drop between commands, so raise the timeout rather than doing that. A controller with nothing to fly yet should send zero thrust, which keeps it counted as connected.
+- **volasim's own nodes in containers or on another host:** set `VOLASIM_SIM_HOST` and they connect over TCP instead of IPC. A node of your own picks its address however it likes.
 
 Through the ROS bridge:
 

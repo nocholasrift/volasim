@@ -10,8 +10,8 @@ services:
       - AUTO_TAKEOFF=${AUTO_TAKEOFF:-0}
       - RECORD=${RECORD:-0}                    # 1 = record an MCAP bag to ./bags
       - ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-0}
-    ports:
-      - "5557:5557"  # bridge PUB, so host sim can connect to localhost:5557
+    # No ports: the sim binds every ZMQ socket on the host, and the bridge
+    # connects out to all of them through VOLASIM_SIM_HOST.
     volumes:
       - ../bags:/ws/bags  # recorded bags land in <repo>/bags on the host
       # Cloud stream: the bridge prefers ipc and falls back to tcp on its own,
