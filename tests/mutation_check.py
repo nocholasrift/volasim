@@ -197,6 +197,18 @@ MUTATIONS = [
         "  return base + yaw;",
     ),
     (
+        "yaw gives way before a rotor passes max thrust",
+        "include/volasim/vehicles/rotor.h",
+        "yaw_scale = std::min(yaw_scale, (max_thrust - base[i]) / yaw[i]);",
+        "yaw_scale = std::min(yaw_scale, 1.);",
+    ),
+    (
+        "yaw gives way before a rotor goes below zero thrust",
+        "include/volasim/vehicles/rotor.h",
+        "yaw_scale = std::min(yaw_scale, base[i] / -yaw[i]);",
+        "yaw_scale = std::min(yaw_scale, 1.);",
+    ),
+    (
         "motor command is capped at max speed",
         "include/volasim/vehicles/motor.h",
         "std::clamp(speed, 0., max_speed_)",

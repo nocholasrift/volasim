@@ -134,3 +134,88 @@ TEST_CASE("too much yaw gives way, keeping thrust, roll and pitch") {
   CHECK(achieved[3] < 0.5);
   CHECK(thrusts.minCoeff() == doctest::Approx(0.).epsilon(1e-9));
 }
+
+namespace {
+
+// The "+" layout's effect matrix, derived by hand rather than from
+// Rotor::torque: row 0 is thrust; roll is y * T and pitch is -x * T (r x T z);
+// yaw is the drag reaction, +c T for a clockwise rotor and -c T for a
+// counter-clockwise one.
+Eigen::Matrix4d plusLayoutEffect() {
+  const double    a = kArm;
+  const double    c = kMomentCoeff;
+  Eigen::Matrix4d effect;
+  //        front   left    back    right
+  effect << 1., 1., 1., 1.,  //
+      0., a, 0., -a,         //
+      -a, 0., a, 0.,         //
+      c, -c, c, -c;
+  return effect;
+}
+
+}  // namespace
+
+TEST_CASE(
+    "yaw-last allocation is the allocation matrix with yaw scaled to fit") {
+  const std::vector<Rotor> rotors     = plusLayout();
+  const ThrustAllocation   allocation = thrustAllocation(rotors);
+  const Eigen::Matrix4d    effect     = plusLayoutEffect();
+  const double             max_thrust = rotors.front().maxThrust();
+
+  // The hand-derived effect matrix is what the allocation inverts.
+  REQUIRE((effect * allocation).isApprox(Eigen::Matrix4d::Identity(), 1e-9));
+
+  // Each way the allocation can come out, so the sweep is known to cover them.
+  int full_yaw = 0, pinned_at_zero = 0, pinned_at_max = 0, out_of_reach = 0;
+
+  for (const double collective : {2., kCollective, 18., 23., 25.}) {
+    for (const double yaw : {-0.5, -0.12, -0.02, 0.02, 0.12, 0.5}) {
+      const Eigen::Vector4d demand(collective, 0.03, -0.02, yaw);
+      const Eigen::VectorXd thrusts =
+          allocateYawLast(allocation, rotors, demand);
+      CAPTURE(collective);
+      CAPTURE(yaw);
+
+      // Thrust, roll and pitch exactly as asked; yaw a fraction k of it.
+      const Eigen::Vector4d produced = effect * thrusts;
+      CHECK(produced.head<3>().isApprox(demand.head<3>(), 1e-9));
+      const double k = produced[3] / yaw;
+      CHECK(k >= -1e-12);
+      CHECK(k <= 1. + 1e-12);
+
+      // Literally A (T, roll, pitch, 0) + k A (0, 0, 0, yaw).
+      Eigen::Vector4d without_yaw     = demand;
+      without_yaw[3]                  = 0.;
+      const Eigen::VectorXd base      = allocation * without_yaw;
+      const Eigen::VectorXd yaw_share = allocation.col(3) * yaw;
+      CHECK((thrusts - (base + k * yaw_share)).norm() < 1e-9);
+
+      const bool base_fits =
+          base.minCoeff() >= 0. && base.maxCoeff() <= max_thrust;
+      if (!base_fits) {
+        // Nothing to give: the demand is out of reach before any yaw.
+        CHECK(k == doctest::Approx(0.));
+        ++out_of_reach;
+        continue;
+      }
+
+      // Within every rotor's range...
+      CHECK(thrusts.minCoeff() >= -1e-9);
+      CHECK(thrusts.maxCoeff() <= max_thrust + 1e-9);
+      // ...and the most yaw that is: all of it, or a rotor pinned at a limit
+      // that any more yaw would push past.
+      if (k < 1. - 1e-9) {
+        const Eigen::VectorXd more = base + (k + 1e-6) * yaw_share;
+        CHECK((more.minCoeff() < 0. || more.maxCoeff() > max_thrust));
+        ++(more.minCoeff() < 0. ? pinned_at_zero : pinned_at_max);
+      } else {
+        ++full_yaw;
+      }
+    }
+  }
+
+  CHECK(full_yaw > 0);
+  CHECK(pinned_at_zero > 0);
+  CHECK(pinned_at_max > 0);
+  CHECK(out_of_reach > 0);
+}
