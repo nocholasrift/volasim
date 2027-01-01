@@ -135,6 +135,23 @@ void Drone::stepActuators(double dt) {
   }
 }
 
+std::vector<DynamicObject::PropellerMount> Drone::propellerMounts() const {
+  std::vector<PropellerMount> mounts;
+  mounts.reserve(rotors_.size());
+  for (const Rotor& rotor : rotors_) {
+    mounts.push_back(
+        {glm::vec3(rotor.position.x(), rotor.position.y(), rotor.position.z()),
+         rotor.spin == Spin::kClockwise});
+  }
+  return mounts;
+}
+
+double Drone::propellerAngle(std::size_t index) const {
+  const Rotor& rotor = rotors_.at(index);
+  return rotor.spin == Spin::kCounterClockwise ? rotor.motor.angle()
+                                               : -rotor.motor.angle();
+}
+
 void Drone::getForceAndTorque(Eigen::Vector3d& force,
                               Eigen::Vector3d& torque) const {
   double          total_thrust = 0.;

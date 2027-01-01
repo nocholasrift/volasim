@@ -209,6 +209,8 @@ struct SimBody {
   Entity*     entity;
   JPH::BodyID body;
   uint32_t    vehicle_id;
+  // Children drawn at the vehicle's motors, posed each step from their angle.
+  std::vector<Entity*> propellers;
 };
 
 class PhysicsInterface : public EventListener {

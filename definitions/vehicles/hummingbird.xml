@@ -17,4 +17,11 @@
   <yaw_offset>-45</yaw_offset>
   <color>#FFFFFF</color>
   <geometry type="mesh" model_file="./definitions/meshes/hummingbird.obj" decomp_file="./definitions/meshes/hummingbird_cd.obj"/>
+
+  <!-- Drawn at each motor, spinning at its speed. The meshes are unit radius;
+       scale is the rotor radius in metres (RotorS: 0.1). -->
+  <propellers scale="0.1">
+    <cw><geometry type="mesh" model_file="./definitions/meshes/propeller_cw.obj"/></cw>
+    <ccw><geometry type="mesh" model_file="./definitions/meshes/propeller_ccw.obj"/></ccw>
+  </propellers>
 </vehicle:class>

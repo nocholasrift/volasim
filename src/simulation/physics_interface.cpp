@@ -145,6 +145,14 @@ void PhysicsInterface::update(double dt, WorldBuffer& world_buffer) {
     pose.position  = pos;
     pose.rotation  = rot;
     poses.set(sb.entity->getID(), pose);
+
+    for (Entity* propeller : sb.propellers) {
+      Transform spun = propeller->getLocalTransform();
+      spun.rotation = glm::angleAxis(static_cast<float>(dynamics.propellerAngle(
+                                         *propeller->propellerIndex())),
+                                     glm::vec3(0.F, 0.F, 1.F));
+      poses.set(propeller->getID(), spun);
+    }
   }
 
   world_buffer.publish(std::chrono::steady_clock::now());
@@ -318,7 +326,14 @@ void PhysicsInterface::handleAdd(Entity* object) {
       shape_settings, JPH::EActivation::Activate);
 
   if (is_dynamic) {
-    sim_bodies_.push_back({object, body_id, next_vehicle_id_++});
+    std::vector<Entity*> propellers;
+    for (const std::unique_ptr<Entity>& child : object->children()) {
+      if (child->propellerIndex()) {
+        propellers.push_back(child.get());
+      }
+    }
+    sim_bodies_.push_back(
+        {object, body_id, next_vehicle_id_++, std::move(propellers)});
   } else {
     static_bodies_.emplace(object, body_id);
   }

@@ -7,9 +7,11 @@
 #include <volasim/simulation/transform.h>
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <list>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -44,6 +46,14 @@ class Entity {
   void setTranslation(const glm::vec3& trans) { local_.position = trans; }
   void setRotation(const glm::quat& quat) { local_.rotation = quat; }
   void setRotation(const glm::vec3& rpy) { local_.rotation = glm::quat(rpy); }
+  void setScale(const glm::vec3& scale) { local_.scale = scale; }
+
+  // Set on a propeller drawn on its parent vehicle: the index of the motor
+  // whose angle physics writes into this entity's pose.
+  void setPropellerIndex(std::size_t index) { propeller_index_ = index; }
+  [[nodiscard]] std::optional<std::size_t> propellerIndex() const {
+    return propeller_index_;
+  }
 
   [[nodiscard]] glm::vec3 getTranslation() const { return local_.position; }
   [[nodiscard]] glm::quat getRotation() const { return local_.rotation; }
@@ -95,6 +105,7 @@ class Entity {
   std::shared_ptr<Renderable>        render_;
   std::unique_ptr<DynamicObject>     dynamic_object_;
   bool                               is_visible_{true};
+  std::optional<std::size_t>         propeller_index_;
 };
 
 class EntityFactory {

@@ -30,6 +30,9 @@ class Drone : public DynamicObject {
 
   void stepActuators(double dt) override;
 
+  [[nodiscard]] std::vector<PropellerMount> propellerMounts() const override;
+  [[nodiscard]] double propellerAngle(std::size_t index) const override;
+
   volasim_msgs::DroneState getSimState() override;
   glm::vec3                getTranslation() override;
   glm::quat                getRotation() override;

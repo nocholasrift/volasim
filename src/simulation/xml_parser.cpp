@@ -12,7 +12,9 @@
 #include <memory>
 #include <sstream>
 #include <stdexcept>
+#include <string>
 #include <unordered_map>
+#include <vector>
 
 XMLParser::XMLParser(const std::string& fname) : fname_(fname) {
   loadDoc(doc_, fname);
@@ -101,6 +103,27 @@ void XMLParser::handleVehicleDefinition(const pugi::xml_node& item) {
   pugi::xml_node yaw_node = item.child("yaw_offset");
   if (yaw_node) {
     vehicle_definition.yaw_offset_deg = std::stof(yaw_node.child_value());
+  }
+
+  // One mesh per spin direction, loaded once per class and shared by every
+  // propeller that spins that way.
+  if (const pugi::xml_node props = item.child("propellers")) {
+    vehicle_definition.propeller_scale = props.attribute("scale").as_float(1.f);
+    if (!(vehicle_definition.propeller_scale > 0.f)) {
+      throw std::runtime_error("[XMLParser] " + vehicle_name +
+                               ": <propellers> scale must be positive");
+    }
+    for (const char* spin : {"cw", "ccw"}) {
+      const pugi::xml_node mesh_node = props.child(spin);
+      if (!mesh_node) {
+        throw std::runtime_error("[XMLParser] " + vehicle_name +
+                                 ": <propellers> needs a <" + spin + "> mesh");
+      }
+      auto mesh = std::make_shared<MeshRenderable>();
+      mesh->buildFromXML(mesh_node);
+      (std::string(spin) == "cw" ? vehicle_definition.propeller_cw
+                                 : vehicle_definition.propeller_ccw) = mesh;
+    }
   }
 
   vehicle_name_to_definition_[vehicle_name] = vehicle_definition;
@@ -237,6 +260,24 @@ Entity& XMLParser::handleVehicle(const pugi::xml_node& vehicle_node,
   object->setRenderable(vehicle_definition.renderable);
   object->setTranslation(pos);
   object->setRotation(init_rot);
+
+  // Before the vehicle joins the world, so physics finds them when it
+  // registers the vehicle. They have no collision mesh, so no bodies.
+  if (vehicle_definition.propeller_cw) {
+    const std::vector<DynamicObject::PropellerMount> mounts =
+        vehicle->propellerMounts();
+    for (std::size_t i = 0; i < mounts.size(); ++i) {
+      std::unique_ptr<Entity> propeller = entity_factory_.create(
+          object->getName() + "_propeller_" + std::to_string(i));
+      propeller->setRenderable(mounts[i].clockwise
+                                   ? vehicle_definition.propeller_cw
+                                   : vehicle_definition.propeller_ccw);
+      propeller->setTranslation(mounts[i].position);
+      propeller->setScale(glm::vec3(vehicle_definition.propeller_scale));
+      propeller->setPropellerIndex(i);
+      object->addChild(std::move(propeller));
+    }
+  }
 
   // Dynamics must be set before addChild: OBJ_ADD reads isDynamic() to decide
   // between a MOVING (dynamic) and a static body.

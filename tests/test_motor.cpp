@@ -61,3 +61,25 @@ TEST_CASE("a motor reports the command it is following, after clamping") {
   motor.setCommand(-10.);
   CHECK(motor.command() == doctest::Approx(0.));
 }
+
+TEST_CASE("a propeller's angle is the exact integral of its speed") {
+  // Spin-up from rest toward c: speed c (1 - e^(-t/tau)), so the angle is
+  // c t - c tau (1 - e^(-t/tau)). Exact at any step size, like the speed.
+  const double command  = 400.;
+  const double duration = 0.04;
+  const double expected =
+      command * duration -
+      command * kTimeConstantUp * (1. - std::exp(-duration / kTimeConstantUp));
+
+  for (const double dt : {1e-4, 1e-3, 4e-3}) {
+    Motor motor(kMaxSpeed, kTimeConstantUp, kTimeConstantDown);
+    motor.setCommand(command);
+    const auto steps = static_cast<int>(std::lround(duration / dt));
+    for (int i = 0; i < steps; ++i) {
+      motor.step(dt);
+    }
+    CAPTURE(dt);
+    CHECK(motor.angle() ==
+          doctest::Approx(std::fmod(expected, 2. * M_PI)).epsilon(1e-9));
+  }
+}

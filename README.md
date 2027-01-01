@@ -175,7 +175,7 @@ Through the ROS bridge:
 
 ## ⚙️ World Configuration
 
-Worlds are XML files in [`definitions/worlds/`](definitions/worlds). A vehicle's mass, inertia, and motors come from its class in [`definitions/vehicles/`](definitions/vehicles); an instance places it and can include sensors from templates:
+Worlds are XML files in [`definitions/worlds/`](definitions/worlds). A vehicle's mass, inertia, and motors come from its class in [`definitions/vehicles/`](definitions/vehicles), which can also give a `<propellers>` mesh pair (clockwise and counter-clockwise) drawn at each motor and spun at its simulated speed; an instance places it and can include sensors from templates:
 
 ```xml
 <vehicle name="drone1" class="hummingbird">

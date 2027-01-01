@@ -3,8 +3,10 @@
 
 #include <pugixml.hpp>
 
+#include <cstddef>
 #include <memory>
 #include <regex>
+#include <vector>
 
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -71,6 +73,21 @@ class DynamicObject {
   }
 
   glm::quat getYawOffset() const { return yaw_offset_; }
+
+  // Where each propeller is drawn, in the body frame, and which way it spins.
+  // Empty for a vehicle without propellers.
+  struct PropellerMount {
+    glm::vec3 position{0.F};
+    bool      clockwise{false};
+  };
+  [[nodiscard]] virtual std::vector<PropellerMount> propellerMounts() const {
+    return {};
+  }
+  // How far propeller `index` has turned: radians about the body's +z,
+  // positive counter-clockwise.
+  [[nodiscard]] virtual double propellerAngle(std::size_t /*index*/) const {
+    return 0.;
+  }
 
   virtual void stepActuators(double dt) = 0;
 

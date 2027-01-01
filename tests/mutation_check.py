@@ -181,8 +181,14 @@ MUTATIONS = [
     (
         "spin-up and spin-down use their own time constants",
         "include/volasim/vehicles/motor.h",
-        "command_ > speed_ ? decay_up_ : decay_down_",
-        "command_ > speed_ ? decay_down_ : decay_up_",
+        "spinning_up ? decay_up_ : decay_down_",
+        "spinning_up ? decay_down_ : decay_up_",
+    ),
+    (
+        "a propeller's angle integrates its speed exactly",
+        "include/volasim/vehicles/motor.h",
+        "command_ * dt + (speed_ - command_) * time_constant * (1. - decay);",
+        "speed_ * dt;",
     ),
     (
         "motor command is capped at max speed",

@@ -70,6 +70,11 @@ class XMLParser {
     std::string                 dynamics_type;
     pugi::xml_node              xml_node;
     float                       yaw_offset_deg = 0.f;
+
+    // Drawn at each motor; null when the class defines no <propellers>.
+    std::shared_ptr<Renderable> propeller_cw;
+    std::shared_ptr<Renderable> propeller_ccw;
+    float                       propeller_scale = 1.f;
   };
 
   std::string        fname_;
