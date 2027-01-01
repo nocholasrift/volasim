@@ -38,17 +38,27 @@ struct state_t {
 struct trajectory_t {
   std::vector<state_t> states;
 
-  const state_t& at_time(double t) const {
+  // Past the end, hover at the last point. The last sample's derivatives
+  // describe motion still under way (a min-jerk trajectory ends with nonzero
+  // jerk), and holding them asks the controller for a body rate forever.
+  [[nodiscard]] state_t at_time(double t) const {
     if (states.empty()) {
-      static const state_t zero;
-      return zero;
+      return {};
     }
     for (size_t i = 1; i < states.size(); ++i) {
       if (states[i].time > t) {
         return states[i - 1];
       }
     }
-    return states.back();
+
+    state_t hover  = states.back();
+    hover.vel      = Eigen::Vector3d::Zero();
+    hover.acc      = Eigen::Vector3d::Zero();
+    hover.jerk     = Eigen::Vector3d::Zero();
+    hover.w        = Eigen::Vector3d::Zero();
+    hover.w_dot    = Eigen::Vector3d::Zero();
+    hover.yaw_rate = 0.;
+    return hover;
   }
 };
 

@@ -15,6 +15,7 @@ add_executable(volasim_tests
   test_drone_id.cpp
   test_motor.cpp
   test_rotor.cpp
+  test_trajectory.cpp
   ${CMAKE_SOURCE_DIR}/src/simulation/world_buffer.cpp
 )
 
@@ -23,6 +24,8 @@ target_include_directories(volasim_tests PRIVATE
   ${CMAKE_SOURCE_DIR}/third_party/doctest
   # drone_id.h only, which is header-only
   ${CMAKE_SOURCE_DIR}/standalone/include
+  # types.h and minsnap_generator.h, both header-only
+  ${CMAKE_SOURCE_DIR}/controller/include
 )
 
 target_link_libraries(volasim_tests PRIVATE Eigen3::Eigen)

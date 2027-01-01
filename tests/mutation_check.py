@@ -141,6 +141,12 @@ MUTATIONS = [
         "      if (true) {",
     ),
     (
+        "past its end a trajectory hovers",
+        "controller/include/types.h",
+        "    hover.jerk     = Eigen::Vector3d::Zero();\n",
+        "",
+    ),
+    (
         "motor update is exact at any step size",
         "include/volasim/vehicles/motor.h",
         "      decay_up_   = std::exp(-dt / time_constant_up_);\n"
@@ -197,6 +203,7 @@ SOURCES = [
     "tests/test_drone_id.cpp",
     "tests/test_motor.cpp",
     "tests/test_rotor.cpp",
+    "tests/test_trajectory.cpp",
     "src/simulation/world_buffer.cpp",
 ]
 
