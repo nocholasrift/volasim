@@ -7,6 +7,7 @@
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
+#include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 
@@ -96,8 +97,6 @@ void PhysicsInterface::update(double dt, WorldBuffer& world_buffer) {
 
   // 1. Apply each dynamic body's force/torque before stepping.
   for (const SimBody& sb : sim_bodies_) {
-    JPH::RVec3 jolt_p = body_interface.GetPosition(sb.body);
-
     DynamicObject& dynamics = sb.entity->getDynamics();
     dynamics.stepActuators(dt);
 
@@ -106,8 +105,10 @@ void PhysicsInterface::update(double dt, WorldBuffer& world_buffer) {
 
     JPH::Vec3 j_rpy(rpy[0], rpy[1], rpy[2]);
     JPH::Vec3 j_force(force[0], force[1], force[2]);
+    // At the centre of mass: the torque already includes each motor's lever
+    // arm about it.
     body_interface.AddTorque(sb.body, j_rpy);
-    body_interface.AddForce(sb.body, j_force, jolt_p);
+    body_interface.AddForce(sb.body, j_force);
   }
 
   // 2. Step the physics system
@@ -247,6 +248,20 @@ void PhysicsInterface::handleAdd(Entity* object) {
       }
 
       JPH::RefConst<JPH::Shape> compound_shape = shape_result.Get();
+
+      // A vehicle's centre of mass is its body origin: its inertia and motor
+      // positions are given about that point. Jolt would take the collision
+      // hulls' volume centroid instead (12 mm low on the hummingbird), which
+      // makes thrust at the origin a torque about the centre Jolt rotates on.
+      if (is_dynamic) {
+        const JPH::OffsetCenterOfMassShapeSettings centred(
+            -compound_shape->GetCenterOfMass(), compound_shape);
+        JPH::Shape::ShapeResult centred_result = centred.Create();
+        if (centred_result.HasError()) {
+          throw std::runtime_error(centred_result.GetError().c_str());
+        }
+        compound_shape = centred_result.Get();
+      }
 
       shape_settings = JPH::BodyCreationSettings(
           compound_shape, JPH::RVec3(pos[0], pos[1], pos[2]),
