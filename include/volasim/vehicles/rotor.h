@@ -6,6 +6,7 @@
 
 #include <Eigen/Dense>
 
+#include <algorithm>
 #include <stdexcept>
 #include <vector>
 
@@ -49,6 +50,33 @@ inline ThrustAllocation thrustAllocation(const std::vector<Rotor>& rotors) {
   }
 
   return decomposition.pseudoInverse();
+}
+
+// Each rotor's thrust for a collective thrust and body torque, giving up yaw
+// first when the rotors can't produce it all. Yaw comes only from propeller
+// drag, so a modest yaw demand can drive a pair of rotors to zero thrust;
+// clipped on their own, the other pair's thrust goes unbalanced and the
+// vehicle climbs and loses roll and pitch. So thrust, roll and pitch are
+// allocated first, and the yaw share is scaled by the largest factor in
+// [0, 1] that keeps every rotor within [0, max thrust].
+inline Eigen::VectorXd allocateYawLast(const ThrustAllocation&   allocation,
+                                       const std::vector<Rotor>& rotors,
+                                       const Eigen::Vector4d& thrust_torque) {
+  Eigen::Vector4d without_yaw = thrust_torque;
+  without_yaw[3]              = 0.;
+  const Eigen::VectorXd base  = allocation * without_yaw;
+  const Eigen::VectorXd yaw   = allocation.col(3) * thrust_torque[3];
+
+  double yaw_scale = 1.;
+  for (Eigen::Index i = 0; i < base.size(); ++i) {
+    const double max_thrust = rotors[static_cast<size_t>(i)].maxThrust();
+    if (yaw[i] > 0.) {
+      yaw_scale = std::min(yaw_scale, (max_thrust - base[i]) / yaw[i]);
+    } else if (yaw[i] < 0.) {
+      yaw_scale = std::min(yaw_scale, base[i] / -yaw[i]);
+    }
+  }
+  return base + std::clamp(yaw_scale, 0., 1.) * yaw;
 }
 
 #endif

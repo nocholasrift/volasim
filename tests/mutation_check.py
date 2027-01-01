@@ -191,6 +191,12 @@ MUTATIONS = [
         "speed_ * dt;",
     ),
     (
+        "yaw gives way when the rotors saturate",
+        "include/volasim/vehicles/rotor.h",
+        "  return base + std::clamp(yaw_scale, 0., 1.) * yaw;",
+        "  return base + yaw;",
+    ),
+    (
         "motor command is capped at max speed",
         "include/volasim/vehicles/motor.h",
         "std::clamp(speed, 0., max_speed_)",

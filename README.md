@@ -94,7 +94,7 @@ Set a goal in the sim window's **Command** pane. [overmind](https://github.com/D
 | `volasim-lee-control` | Tracks whatever trajectory a planner sends it |
 | `volasim-goto` | The default planner: a minimum-snap trajectory straight to each goal, no obstacle avoidance |
 
-`volasim-goto` times each trajectory by its limits, `--max-speed` (2 m/s), `--max-accel` (4 m/s², about 22° of tilt) and `--max-yaw-rate` (1.5 rad/s), taking as long as the tightest one needs. Long moves are set by speed and short ones by acceleration. These are the planner's choices, not the vehicle's: the sim models no drag, so the drone has no top speed of its own. For faster flight, change the Procfile line, e.g. `planner: volasim-goto --max-accel 8 --max-speed 4`. Minimum-snap starts and ends each move with zero jerk, so the drone arrives level and no longer rotating.
+`volasim-goto` times each trajectory by its limits, `--max-speed` (2 m/s), `--max-accel` (4 m/s², about 22° of tilt) and `--max-yaw-rate` (1.5 rad/s), taking as long as the tightest one needs. Long moves are set by speed and short ones by acceleration. These are the planner's choices, not the vehicle's: the sim models no aerodynamic drag, so the drone has no top speed of its own. For faster flight, change the Procfile line, e.g. `planner: volasim-goto --max-accel 8 --max-speed 4`. Minimum-snap starts and ends each move with zero jerk, so the drone arrives level and no longer rotating.
 
 #### Using your own planner
 
