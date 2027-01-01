@@ -2,13 +2,13 @@
   <dynamics class="drone">
     <inertia_matrix>0.007 0. 0. 0. 0.007 0. 0. 0. 0.012</inertia_matrix>
     <mass>0.68</mass>
-    <rotors max_speed="838" time_constant_up="0.0125" time_constant_down="0.025"
+    <motors max_speed="838" time_constant_up="0.0125" time_constant_down="0.025"
             thrust_coeff="8.54858e-6" moment_coeff="0.016">
-      <rotor x="0.17"  y="0"     z="0.01" spin="cw"/>
-      <rotor x="0"     y="0.17"  z="0.01" spin="ccw"/>
-      <rotor x="-0.17" y="0"     z="0.01" spin="cw"/>
-      <rotor x="0"     y="-0.17" z="0.01" spin="ccw"/>
-    </rotors>
+      <motor x="0.17"  y="0"     z="0.01" spin="cw"/>
+      <motor x="0"     y="0.17"  z="0.01" spin="ccw"/>
+      <motor x="-0.17" y="0"     z="0.01" spin="cw"/>
+      <motor x="0"     y="-0.17" z="0.01" spin="ccw"/>
+    </motors>
     <!-- <inertia_matrix>0.0820 0. 0. 0. 0.0845 0. 0. 0. .1377</inertia_matrix> -->
     <!-- <mass>4.34</mass> -->
   </dynamics>

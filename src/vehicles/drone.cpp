@@ -15,30 +15,30 @@ constexpr double kGravity = 9.81;
 double positiveAttribute(const pugi::xml_node& node, const char* name) {
   const double value = node.attribute(name).as_double();
   if (!(value > 0.)) {
-    throw std::runtime_error(std::string("[Drone] <rotors> needs a positive ") +
+    throw std::runtime_error(std::string("[Drone] <motors> needs a positive ") +
                              name);
   }
   return value;
 }
 
-std::vector<Rotor> rotorsFromXML(const pugi::xml_node& rotors_node) {
-  const Motor     motor(positiveAttribute(rotors_node, "max_speed"),
-                        positiveAttribute(rotors_node, "time_constant_up"),
-                        positiveAttribute(rotors_node, "time_constant_down"));
-  const Propeller propeller{positiveAttribute(rotors_node, "thrust_coeff"),
-                            positiveAttribute(rotors_node, "moment_coeff")};
+std::vector<Rotor> motorsFromXML(const pugi::xml_node& motors_node) {
+  const Motor     motor(positiveAttribute(motors_node, "max_speed"),
+                        positiveAttribute(motors_node, "time_constant_up"),
+                        positiveAttribute(motors_node, "time_constant_down"));
+  const Propeller propeller{positiveAttribute(motors_node, "thrust_coeff"),
+                            positiveAttribute(motors_node, "moment_coeff")};
 
   std::vector<Rotor> rotors;
-  for (const pugi::xml_node& rotor : rotors_node.children("rotor")) {
-    const std::string spin = rotor.attribute("spin").as_string();
+  for (const pugi::xml_node& mount : motors_node.children("motor")) {
+    const std::string spin = mount.attribute("spin").as_string();
     if (spin != "cw" && spin != "ccw") {
-      throw std::runtime_error("[Drone] rotor spin must be cw or ccw, got '" +
+      throw std::runtime_error("[Drone] motor spin must be cw or ccw, got '" +
                                spin + "'");
     }
 
-    const Eigen::Vector3d position(rotor.attribute("x").as_double(),
-                                   rotor.attribute("y").as_double(),
-                                   rotor.attribute("z").as_double());
+    const Eigen::Vector3d position(mount.attribute("x").as_double(),
+                                   mount.attribute("y").as_double(),
+                                   mount.attribute("z").as_double());
 
     rotors.push_back(
         {motor, propeller, position,
@@ -172,7 +172,7 @@ Drone* Drone::fromXML(const pugi::xml_node& root) {
         std::to_string(i));
 
   return new Drone(J_mat, std::stof(root.child_value("mass")),
-                   rotorsFromXML(root.child("rotors")), kSimulDT);
+                   motorsFromXML(root.child("motors")), kSimulDT);
 }
 
 glm::vec3 Drone::getVelocity() {
