@@ -1,6 +1,17 @@
 #include <doctest.h>
 
+#include <minsnap_generator.h>
 #include <types.h>
+
+#include <Eigen/Core>
+
+#include <algorithm>
+
+namespace {
+
+constexpr double kTol = 1e-9;
+
+}  // namespace
 
 TEST_CASE("past its end a trajectory holds a hover at the last point") {
   vola::trajectory_t traj;
@@ -22,4 +33,98 @@ TEST_CASE("past its end a trajectory holds a hover at the last point") {
   CHECK(hover.acc.isZero());
   CHECK(hover.jerk.isZero());
   CHECK(hover.yaw_rate == doctest::Approx(0.));
+}
+
+TEST_CASE("a min-snap move starts and ends at rest with no jerk") {
+  const Eigen::Vector3d start(1., -2., 1.5);
+  const Eigen::Vector3d goal(5., 2., 1.5);
+  const double          duration = 2.;
+
+  const vola::trajectory_t traj =
+      MinSnapGenerator{}.get_trajectory(start, goal, duration);
+  REQUIRE(traj.states.size() == 201);
+
+  const vola::state_t& first = traj.states.front();
+  const vola::state_t& last  = traj.states.back();
+  CHECK(first.time == doctest::Approx(0.));
+  CHECK(last.time == doctest::Approx(duration));
+  CHECK(first.pos.isApprox(start));
+  CHECK(last.pos.isApprox(goal));
+
+  // Jerk is what the drone's body rate follows: zero at the ends means it
+  // arrives level and not rotating.
+  for (const vola::state_t* end : {&first, &last}) {
+    CHECK(end->vel.norm() < kTol);
+    CHECK(end->acc.norm() < kTol);
+    CHECK(end->jerk.norm() < kTol);
+  }
+
+  // Halfway there and at top speed: 35/16 of the average speed.
+  const vola::state_t& mid = traj.states[100];
+  CHECK(mid.pos.isApprox((start + goal) / 2.));
+  CHECK(mid.vel.norm() ==
+        doctest::Approx((goal - start).norm() / duration * 35. / 16.));
+  CHECK(mid.acc.norm() < 1e-6);
+}
+
+TEST_CASE("a min-snap trajectory's derivatives are consistent") {
+  const vola::trajectory_t traj = MinSnapGenerator{}.get_trajectory(
+      Eigen::Vector3d::Zero(), Eigen::Vector3d(4., 0., 0.), 2., 1e-3);
+
+  // Each derivative is the slope of the one before it.
+  for (std::size_t i = 1; i + 1 < traj.states.size(); i += 97) {
+    const vola::state_t& prev = traj.states[i - 1];
+    const vola::state_t& next = traj.states[i + 1];
+    const double         dt   = next.time - prev.time;
+    const vola::state_t& s    = traj.states[i];
+    CHECK(s.vel.x() ==
+          doctest::Approx((next.pos.x() - prev.pos.x()) / dt).epsilon(1e-4));
+    CHECK(s.acc.x() ==
+          doctest::Approx((next.vel.x() - prev.vel.x()) / dt).epsilon(1e-4));
+    CHECK(s.jerk.x() ==
+          doctest::Approx((next.acc.x() - prev.acc.x()) / dt).epsilon(1e-3));
+  }
+}
+
+namespace {
+
+struct Peaks {
+  double speed{0.};
+  double accel{0.};
+};
+
+Peaks peaksOf(const vola::trajectory_t& traj) {
+  Peaks peaks;
+  for (const vola::state_t& s : traj.states) {
+    peaks.speed = std::max(peaks.speed, s.vel.norm());
+    peaks.accel = std::max(peaks.accel, s.acc.norm());
+  }
+  return peaks;
+}
+
+}  // namespace
+
+TEST_CASE("a min-snap duration keeps the move within its speed and accel") {
+  const double max_speed = 2.;
+  const double max_accel = 4.;
+
+  SUBCASE("a long move is set by speed") {
+    const Eigen::Vector3d goal(8., 0., 0.);
+    const double          duration =
+        MinSnapGenerator::durationFor(goal.norm(), max_speed, max_accel);
+    const Peaks peaks = peaksOf(MinSnapGenerator{}.get_trajectory(
+        Eigen::Vector3d::Zero(), goal, duration, 1e-3));
+    CHECK(peaks.speed == doctest::Approx(max_speed).epsilon(1e-3));
+    CHECK(peaks.accel < max_accel);
+  }
+
+  SUBCASE("a short move is set by acceleration") {
+    const Eigen::Vector3d goal(0.3, 0.4, 0.);
+    const double          duration =
+        MinSnapGenerator::durationFor(goal.norm(), max_speed, max_accel);
+    const Peaks peaks = peaksOf(MinSnapGenerator{}.get_trajectory(
+        Eigen::Vector3d::Zero(), goal, duration, 1e-3));
+    CHECK(peaks.accel == doctest::Approx(max_accel).epsilon(1e-3));
+    CHECK(peaks.speed < max_speed);
+  }
 }

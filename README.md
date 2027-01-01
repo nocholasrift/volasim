@@ -38,7 +38,7 @@ volasim renders a physics-driven world in OpenGL and streams the vehicle's state
   - A per-drone TF tree: `drone_N/odom → drone_N/base_link → drone_N/<sensor>`
 - 🎮 **Control**
   - A geometric Lee (SE(3)) controller with feedforward from acceleration and jerk
-  - A minimum-jerk trajectory generator for point-to-point commands
+  - Minimum-jerk and minimum-snap trajectory generators for point-to-point commands
   - Tracking of full multi-DOF trajectories (`trajectory_msgs/MultiDOFJointTrajectory`)
 - 🔌 **Comms**
   - Over ZMQ + protobuf, using [volasim-msgs](https://github.com/nocholasrift/volasim-msgs) for the message schema
@@ -72,7 +72,7 @@ cmake --build build -j
 
 ### Fly (standalone, no ROS)
 
-The build writes `build/setup.sh`, which puts its executables on your `PATH` under a `volasim-` prefix (`lee-control` becomes `volasim-lee-control`), so they don't clash with another project's. The [`Procfile`](Procfile) in the repo root starts the sim, the Lee controller and a min-jerk planner, all by name. Run it with any Procfile runner:
+The build writes `build/setup.sh`, which puts its executables on your `PATH` under a `volasim-` prefix (`lee-control` becomes `volasim-lee-control`), so they don't clash with another project's. The [`Procfile`](Procfile) in the repo root starts the sim, the Lee controller and a min-snap planner, all by name. Run it with any Procfile runner:
 
 ```bash
 brew install overmind          # or: pip install honcho, or hivemind
@@ -92,7 +92,9 @@ Set a goal in the sim window's **Command** pane. [overmind](https://github.com/D
 | --- | --- |
 | `volasim` | The simulator |
 | `volasim-lee-control` | Tracks whatever trajectory a planner sends it |
-| `volasim-goto` | The default planner: a min-jerk trajectory straight to each goal, no obstacle avoidance |
+| `volasim-goto` | The default planner: a minimum-snap trajectory straight to each goal, no obstacle avoidance |
+
+`volasim-goto` times each trajectory by its limits, `--max-speed` (2 m/s), `--max-accel` (4 m/s², about 22° of tilt) and `--max-yaw-rate` (1.5 rad/s), taking as long as the tightest one needs. Long moves are set by speed and short ones by acceleration. These are the planner's choices, not the vehicle's: the sim models no drag, so the drone has no top speed of its own. For faster flight, change the Procfile line, e.g. `planner: volasim-goto --max-accel 8 --max-speed 4`. Minimum-snap starts and ends each move with zero jerk, so the drone arrives level and no longer rotating.
 
 #### Using your own planner
 

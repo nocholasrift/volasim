@@ -147,6 +147,18 @@ MUTATIONS = [
         "",
     ),
     (
+        "a min-snap move ends with no jerk",
+        "controller/include/minsnap_generator.h",
+        "840. * tau - 5040. * t2 + 8400. * t3 - 4200. * t4",
+        "840. * tau - 5040. * t2 + 8400. * t3 - 4000. * t4",
+    ),
+    (
+        "a min-snap duration respects the acceleration limit",
+        "controller/include/minsnap_generator.h",
+        "return s2At(0.1 * (5. - std::sqrt(5.)));",
+        "return s2At(0.5);",
+    ),
+    (
         "motor update is exact at any step size",
         "include/volasim/vehicles/motor.h",
         "      decay_up_   = std::exp(-dt / time_constant_up_);\n"
