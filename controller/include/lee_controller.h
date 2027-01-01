@@ -51,8 +51,10 @@ class LeeController {
 
   double kp_ = 1.;
   double kv_ = 1.;
-  double kR_ = 1.;
-  double kw_ = 1.;
+  // Per body axis: yaw has far less control authority than roll and pitch
+  // (propeller drag against the arm's lever), so it wants its own gains.
+  Eigen::Vector3d kR_ = Eigen::Vector3d::Ones();
+  Eigen::Vector3d kw_ = Eigen::Vector3d::Ones();
 
   Eigen::Matrix3d J_ = Eigen::Matrix3d::Zero();
 

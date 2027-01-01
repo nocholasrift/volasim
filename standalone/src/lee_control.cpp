@@ -37,7 +37,10 @@ double angleDeg(const Eigen::Vector3d& a, const Eigen::Vector3d& b) {
 
 }  // namespace
 
-LeeControl::LeeControl(std::uint32_t drone_id, double control_dt)
+LeeControl::LeeControl(
+    std::uint32_t                                       drone_id,
+    const std::unordered_map<std::string_view, double>& overrides,
+    double                                              control_dt)
     : drone_id_(drone_id),
       frame_(volasim::frames::odom(drone_id)),
       ctx_(1),
@@ -57,6 +60,9 @@ LeeControl::LeeControl(std::uint32_t drone_id, double control_dt)
   params_["j1"]       = 0.007;
   params_["j2"]       = 0.012;
 
+  for (const auto& [name, value] : overrides) {
+    params_[name] = value;
+  }
   controller_.loadParams(params_);
 }
 
@@ -434,39 +440,65 @@ namespace {
 
 [[noreturn]] void usage(const std::string& error) {
   std::cerr << "volasim-lee-control: " << error << "\n"
-            << "usage: volasim-lee-control [--drone-id N]\n";
+            << "usage: volasim-lee-control [--drone-id N] [--kR-yaw K]"
+               " [--kw-yaw K]\n";
   std::exit(2);
 }
 
-std::uint32_t parseDroneId(int argc, char* argv[]) {
-  std::uint32_t drone_id = 0;
+double positive(const std::string& flag, const std::string& value) {
+  std::size_t consumed = 0;
+  double      number   = 0.;
+  try {
+    number = std::stod(value, &consumed);
+  } catch (const std::exception&) {
+    consumed = 0;
+  }
+  if (consumed != value.size() || !std::isfinite(number) || !(number > 0.)) {
+    usage(flag + " expects a positive number, got '" + value + "'");
+  }
+  return number;
+}
+
+struct Options {
+  std::uint32_t                                drone_id{0};
+  std::unordered_map<std::string_view, double> gains;
+};
+
+Options parseOptions(int argc, char* argv[]) {
+  Options options;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
-    if (arg != "--drone-id") {
+    if (arg != "--drone-id" && arg != "--kR-yaw" && arg != "--kw-yaw") {
       usage("unknown option " + arg);
     }
     if (i + 1 >= argc) {
       usage(arg + " needs a value");
     }
 
-    const std::string                  value = argv[++i];
-    const std::optional<std::uint32_t> id    = volasim::parseDroneId(value);
-    if (!id) {
-      usage("--drone-id expects a drone id (0 to 4294967295), got '" + value +
-            "'");
+    const std::string value = argv[++i];
+    if (arg == "--kR-yaw") {
+      options.gains["kR_yaw"] = positive(arg, value);
+    } else if (arg == "--kw-yaw") {
+      options.gains["kw_yaw"] = positive(arg, value);
+    } else {
+      const std::optional<std::uint32_t> id = volasim::parseDroneId(value);
+      if (!id) {
+        usage("--drone-id expects a drone id (0 to 4294967295), got '" + value +
+              "'");
+      }
+      options.drone_id = *id;
     }
-    drone_id = *id;
   }
-  return drone_id;
+  return options;
 }
 
 }  // namespace
 
 int main(int argc, char* argv[]) {
-  const std::uint32_t drone_id = parseDroneId(argc, argv);
+  const Options options = parseOptions(argc, argv);
 
   blackbox::init("volasim-lee-control");
-  LeeControl controller(drone_id);
+  LeeControl controller(options.drone_id, options.gains);
   g_controller = &controller;
   std::signal(SIGINT, signal_handler);
   std::signal(SIGTERM, signal_handler);

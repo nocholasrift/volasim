@@ -20,10 +20,16 @@ void LeeController::loadParams(
     throw std::runtime_error("mass and inertia values must be positive");
   }
 
-  kp_   = params.at("kp");
-  kv_   = params.at("kv");
-  kR_   = params.at("kR");
-  kw_   = params.at("kw");
+  kp_ = params.at("kp");
+  kv_ = params.at("kv");
+  kR_.setConstant(params.at("kR"));
+  kw_.setConstant(params.at("kw"));
+  if (const auto it = params.find("kR_yaw"); it != params.end()) {
+    kR_.z() = it->second;
+  }
+  if (const auto it = params.find("kw_yaw"); it != params.end()) {
+    kw_.z() = it->second;
+  }
   mass_ = m;
 
   J_(0, 0) = j0;
@@ -119,14 +125,14 @@ Eigen::Vector4d LeeController::computeControls(const state_t& state,
 
   Eigen::Vector3d ew = state.rot.transpose() * (state.w - desired_w);
 
-  Eigen::Vector3d torque = -kR_ * eR - kw_ * ew;
+  Eigen::Vector3d torque = -kR_.cwiseProduct(eR) - kw_.cwiseProduct(ew);
 
   debug_.h_w       = h_w;
   debug_.desired_w = desired_w;
   debug_.eR        = eR;
   debug_.ew        = ew;
-  debug_.torque_R  = -kR_ * eR;
-  debug_.torque_w  = -kw_ * ew;
+  debug_.torque_R  = -kR_.cwiseProduct(eR);
+  debug_.torque_w  = -kw_.cwiseProduct(ew);
 
   Eigen::Vector4d cmd;
   cmd[0]      = fz;

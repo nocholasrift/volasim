@@ -23,7 +23,11 @@
 // planner's job.
 class LeeControl {
  public:
-  explicit LeeControl(std::uint32_t drone_id, double control_dt = 0.01);
+  // Gains in `overrides` replace the defaults, by name ("kR_yaw", ...).
+  explicit LeeControl(
+      std::uint32_t                                       drone_id,
+      const std::unordered_map<std::string_view, double>& overrides  = {},
+      double                                              control_dt = 0.01);
   ~LeeControl();
 
   LeeControl(LeeControl&)                   = delete;
