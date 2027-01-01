@@ -82,8 +82,12 @@ class Entity {
   // parent_transform is the global transform of this node's parent; the root is
   // drawn with identity. Accumulating downwards keeps the traversal linear in
   // the number of nodes instead of walking back up to the root at every node.
+  // A depth sensor draws with draw_propellers false: a spinning blade is a
+  // blur that depth cameras don't return, and drawn solid it reads as an
+  // obstacle just ahead of the drone carrying the sensor.
   void draw(const WorldSnapshot& snapshot, const glm::mat4& parent_transform,
-            const glm::mat4& view, const glm::mat4& proj, Shader& shader) const;
+            const glm::mat4& view, const glm::mat4& proj, Shader& shader,
+            bool draw_propellers = true) const;
 
   [[nodiscard]] EntityID           getID() const { return id_; }
   [[nodiscard]] const std::string& getName() const { return name_; }

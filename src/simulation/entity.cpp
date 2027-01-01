@@ -61,7 +61,11 @@ void Entity::notifyRemoval() {
 
 void Entity::draw(const WorldSnapshot& snapshot,
                   const glm::mat4& parent_transform, const glm::mat4& view_mat,
-                  const glm::mat4& proj_mat, Shader& shader) const {
+                  const glm::mat4& proj_mat, Shader& shader,
+                  bool draw_propellers) const {
+  if (!draw_propellers && propeller_index_) {
+    return;
+  }
 
   const glm::mat4 model_mat = parent_transform * getPose(snapshot).toMatrix();
 
@@ -75,6 +79,7 @@ void Entity::draw(const WorldSnapshot& snapshot,
   }
 
   for (const auto& child : children_) {
-    child->draw(snapshot, model_mat, view_mat, proj_mat, shader);
+    child->draw(snapshot, model_mat, view_mat, proj_mat, shader,
+                draw_propellers);
   }
 }
