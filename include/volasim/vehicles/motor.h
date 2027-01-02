@@ -22,13 +22,20 @@ class Motor {
       return;
     }
     if (dt != decay_dt_) {
-      decay_up_   = std::exp(-dt / time_constant_up_);
-      decay_down_ = std::exp(-dt / time_constant_down_);
-      decay_dt_   = dt;
+      // expm1 keeps 1 - e^(-x) accurate for a step much shorter than tau,
+      // where 1 - exp(-x) loses it all to cancellation.
+      closed_up_      = -std::expm1(-dt / time_constant_up_);
+      closed_down_    = -std::expm1(-dt / time_constant_down_);
+      closed_up_sq_   = -std::expm1(-2. * dt / time_constant_up_);
+      closed_down_sq_ = -std::expm1(-2. * dt / time_constant_down_);
+      decay_dt_       = dt;
     }
 
+    // The fraction of the gap to the command that closes over the step, and
+    // the same for its square.
     const bool   spinning_up = command_ > speed_;
-    const double decay       = spinning_up ? decay_up_ : decay_down_;
+    const double closed      = spinning_up ? closed_up_ : closed_down_;
+    const double closed_sq   = spinning_up ? closed_up_sq_ : closed_down_sq_;
     const double time_constant =
         spinning_up ? time_constant_up_ : time_constant_down_;
 
@@ -38,14 +45,15 @@ class Motor {
     // size, where the speed at the step's end would drop the lag whenever the
     // step is longer than tau.
     const double gap  = speed_ - command_;
-    angle_           += command_ * dt + gap * time_constant * (1. - decay);
+    angle_           += command_ * dt + gap * time_constant * closed;
     angle_            = std::fmod(angle_, 2. * M_PI);
+    // A mean square can't be negative; what rounding leaves is clamped off.
     mean_square_speed_ =
-        command_ * command_ +
-        (2. * command_ * gap * time_constant * (1. - decay) +
-         gap * gap * 0.5 * time_constant * (1. - decay * decay)) /
-            dt;
-    speed_ = command_ + gap * decay;
+        std::max(0., command_ * command_ +
+                         (2. * command_ * gap * time_constant * closed +
+                          gap * gap * 0.5 * time_constant * closed_sq) /
+                             dt);
+    speed_ = command_ + gap * (1. - closed);
   }
 
   double command() const { return command_; }
@@ -67,8 +75,10 @@ class Motor {
   double mean_square_speed_{0.};
 
   double decay_dt_{0.};
-  double decay_up_{1.};
-  double decay_down_{1.};
+  double closed_up_{0.};
+  double closed_down_{0.};
+  double closed_up_sq_{0.};
+  double closed_down_sq_{0.};
 };
 
 #endif

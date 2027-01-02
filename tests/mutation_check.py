@@ -185,21 +185,21 @@ MUTATIONS = [
     (
         "motor update is exact at any step size",
         "include/volasim/vehicles/motor.h",
-        "      decay_up_   = std::exp(-dt / time_constant_up_);\n"
-        "      decay_down_ = std::exp(-dt / time_constant_down_);",
-        "      decay_up_   = 1. - dt / time_constant_up_;\n"
-        "      decay_down_ = 1. - dt / time_constant_down_;",
+        "      closed_up_      = -std::expm1(-dt / time_constant_up_);\n"
+        "      closed_down_    = -std::expm1(-dt / time_constant_down_);",
+        "      closed_up_      = dt / time_constant_up_;\n"
+        "      closed_down_    = dt / time_constant_down_;",
     ),
     (
         "spin-up and spin-down use their own time constants",
         "include/volasim/vehicles/motor.h",
-        "spinning_up ? decay_up_ : decay_down_",
-        "spinning_up ? decay_down_ : decay_up_",
+        "spinning_up ? closed_up_ : closed_down_",
+        "spinning_up ? closed_down_ : closed_up_",
     ),
     (
         "a propeller's angle integrates its speed exactly",
         "include/volasim/vehicles/motor.h",
-        "+= command_ * dt + gap * time_constant * (1. - decay);",
+        "+= command_ * dt + gap * time_constant * closed;",
         "+= speed_ * dt;",
     ),
     (
@@ -233,6 +233,12 @@ MUTATIONS = [
         "std::clamp(speed, 0., max_speed_)",
     ),
     (
+        "a short step's mean square avoids cancellation",
+        "include/volasim/vehicles/motor.h",
+        "      closed_up_      = -std::expm1(-dt / time_constant_up_);",
+        "      closed_up_      = 1. - std::exp(-dt / time_constant_up_);",
+    ),
+    (
         "the decay is recomputed when the step size changes",
         "include/volasim/vehicles/motor.h",
         "    if (dt != decay_dt_) {",
@@ -241,8 +247,8 @@ MUTATIONS = [
     (
         "a step's mean squared speed includes the lag",
         "include/volasim/vehicles/motor.h",
-        "gap * gap * 0.5 * time_constant * (1. - decay * decay)",
-        "gap * gap * time_constant * (1. - decay * decay)",
+        "gap * gap * 0.5 * time_constant * closed_sq",
+        "gap * gap * time_constant * closed_sq",
     ),
     (
         "a rotor's thrust comes from its speed, not its command",

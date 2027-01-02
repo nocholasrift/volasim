@@ -148,3 +148,21 @@ TEST_CASE("a motor stays exact when the step size changes") {
         doctest::Approx(400. * (1. - std::exp(-0.03 / kTimeConstantUp)))
             .epsilon(1e-12));
 }
+
+TEST_CASE("a step much shorter than the time constant keeps its mean square") {
+  // 1 us against 0.5 s: 1 - exp(-x) cancels to noise here, and once gave a
+  // negative mean square. From rest the speed is about c t / tau, so the mean
+  // of its square over the step is c^2 dt^2 / (3 tau^2).
+  const double command = 500.;
+  const double tau     = 0.5;
+  const double dt      = 1e-6;
+  Motor        motor(838., tau, tau);
+  motor.setCommand(command);
+  motor.step(dt);
+  CHECK(motor.meanSquareSpeed() >= 0.);
+  // As a ratio: doctest's Approx has an absolute floor of about epsilon, so
+  // it would call any two values this small equal.
+  const double expected = command * command * dt * dt / (3. * tau * tau);
+  CHECK(motor.meanSquareSpeed() / expected ==
+        doctest::Approx(1.).epsilon(1e-3));
+}
