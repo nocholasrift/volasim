@@ -28,7 +28,7 @@ target_link_libraries(lee-control
 )
 target_compile_features(lee-control PRIVATE cxx_std_17)
 
-# The default planner: a min-jerk trajectory straight to each goal.
+# The default planner: a minimum-snap trajectory straight to each goal.
 add_executable(goto
   src/goto.cpp
 )

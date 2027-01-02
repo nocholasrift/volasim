@@ -38,7 +38,7 @@ volasim renders a physics-driven world in OpenGL and streams the vehicle's state
   - A per-drone TF tree: `drone_N/odom → drone_N/base_link → drone_N/<sensor>`
 - 🎮 **Control**
   - A geometric Lee (SE(3)) controller with feedforward from acceleration and jerk
-  - A minimum-jerk trajectory generator for point-to-point commands
+  - Minimum-jerk and minimum-snap trajectory generators for point-to-point commands
   - Tracking of full multi-DOF trajectories (`trajectory_msgs/MultiDOFJointTrajectory`)
 - 🔌 **Comms**
   - Over ZMQ + protobuf, using [volasim-msgs](https://github.com/nocholasrift/volasim-msgs) for the message schema
@@ -72,7 +72,7 @@ cmake --build build -j
 
 ### Fly (standalone, no ROS)
 
-The build writes `build/setup.sh`, which puts its executables on your `PATH` under a `volasim-` prefix (`lee-control` becomes `volasim-lee-control`), so they don't clash with another project's. The [`Procfile`](Procfile) in the repo root starts the sim, the Lee controller and a min-jerk planner, all by name. Run it with any Procfile runner:
+The build writes `build/setup.sh`, which puts its executables on your `PATH` under a `volasim-` prefix (`lee-control` becomes `volasim-lee-control`), so they don't clash with another project's. The [`Procfile`](Procfile) in the repo root starts the sim, the Lee controller and a min-snap planner, all by name. Run it with any Procfile runner:
 
 ```bash
 brew install overmind          # or: pip install honcho, or hivemind
@@ -91,8 +91,10 @@ Set a goal in the sim window's **Command** pane. [overmind](https://github.com/D
 | Executable | Does |
 | --- | --- |
 | `volasim` | The simulator |
-| `volasim-lee-control` | Tracks whatever trajectory a planner sends it |
-| `volasim-goto` | The default planner: a min-jerk trajectory straight to each goal, no obstacle avoidance |
+| `volasim-lee-control` | Tracks whatever trajectory a planner sends it. `--kR-yaw` and `--kw-yaw` override its yaw attitude and rate gains |
+| `volasim-goto` | The default planner: a minimum-snap trajectory straight to each goal, no obstacle avoidance |
+
+`volasim-goto` times each trajectory by its limits, `--max-speed` (2 m/s), `--max-accel` (4 m/s², about 22° of tilt) and `--max-yaw-rate` (1.5 rad/s), taking as long as the tightest one needs. Long moves are set by speed and short ones by acceleration. These are the planner's choices, not the vehicle's: the sim models no aerodynamic drag, so the drone has no top speed of its own. For faster flight, change the Procfile line, e.g. `planner: volasim-goto --max-accel 8 --max-speed 4`. Minimum-snap starts and ends each move with zero jerk, so the drone arrives level and no longer rotating.
 
 #### Using your own planner
 
@@ -173,14 +175,10 @@ Through the ROS bridge:
 
 ## ⚙️ World Configuration
 
-Worlds are XML files in [`definitions/worlds/`](definitions/worlds). A vehicle carries its inertial parameters and can include sensors from templates:
+Worlds are XML files in [`definitions/worlds/`](definitions/worlds). A vehicle's mass, inertia, and motors come from its class in [`definitions/vehicles/`](definitions/vehicles), which can also give a `<propellers>` mesh pair (clockwise and counter-clockwise) drawn at each motor and spun at its simulated speed; an instance places it and can include sensors from templates:
 
 ```xml
 <vehicle name="drone1" class="hummingbird">
-  <mass>4.34</mass>
-  <inertia_matrix>0.0820 0. 0. 0. 0.0845 0. 0. 0. .1377</inertia_matrix>
-  <length>0.315</length>
-  <c_torque>8.004e-4</c_torque>
   <init_pose>-2.25 2.5 0.5</init_pose>
   <include file="./definitions/sensors/realsense.xml" x="0.025" y="0.025" z="0.01" yaw="45"/>
 </vehicle>

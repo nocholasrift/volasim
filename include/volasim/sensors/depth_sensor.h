@@ -140,7 +140,7 @@ class GPUSensor {
 
     glUseProgram(depth_shader_->getID());
     world.draw(snapshot, glm::mat4(1.F), sensor_view_mat_, proj_mat_,
-               *depth_shader_);
+               *depth_shader_, /*draw_propellers=*/false);
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);

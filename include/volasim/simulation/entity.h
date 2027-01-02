@@ -7,9 +7,11 @@
 #include <volasim/simulation/transform.h>
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <list>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -44,6 +46,14 @@ class Entity {
   void setTranslation(const glm::vec3& trans) { local_.position = trans; }
   void setRotation(const glm::quat& quat) { local_.rotation = quat; }
   void setRotation(const glm::vec3& rpy) { local_.rotation = glm::quat(rpy); }
+  void setScale(const glm::vec3& scale) { local_.scale = scale; }
+
+  // Set on a propeller drawn on its parent vehicle: the index of the motor
+  // whose angle physics writes into this entity's pose.
+  void setPropellerIndex(std::size_t index) { propeller_index_ = index; }
+  [[nodiscard]] std::optional<std::size_t> propellerIndex() const {
+    return propeller_index_;
+  }
 
   [[nodiscard]] glm::vec3 getTranslation() const { return local_.position; }
   [[nodiscard]] glm::quat getRotation() const { return local_.rotation; }
@@ -72,8 +82,12 @@ class Entity {
   // parent_transform is the global transform of this node's parent; the root is
   // drawn with identity. Accumulating downwards keeps the traversal linear in
   // the number of nodes instead of walking back up to the root at every node.
+  // A depth sensor draws with draw_propellers false: a spinning blade is a
+  // blur that depth cameras don't return, and drawn solid it reads as an
+  // obstacle just ahead of the drone carrying the sensor.
   void draw(const WorldSnapshot& snapshot, const glm::mat4& parent_transform,
-            const glm::mat4& view, const glm::mat4& proj, Shader& shader) const;
+            const glm::mat4& view, const glm::mat4& proj, Shader& shader,
+            bool draw_propellers = true) const;
 
   [[nodiscard]] EntityID           getID() const { return id_; }
   [[nodiscard]] const std::string& getName() const { return name_; }
@@ -95,6 +109,7 @@ class Entity {
   std::shared_ptr<Renderable>        render_;
   std::unique_ptr<DynamicObject>     dynamic_object_;
   bool                               is_visible_{true};
+  std::optional<std::size_t>         propeller_index_;
 };
 
 class EntityFactory {

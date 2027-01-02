@@ -140,6 +140,158 @@ MUTATIONS = [
         "      if (stale != drone.stale) {",
         "      if (true) {",
     ),
+    (
+        "past its end a trajectory hovers",
+        "controller/include/types.h",
+        "    hover.jerk     = Eigen::Vector3d::Zero();\n",
+        "",
+    ),
+    (
+        "past its end a trajectory stops rotating",
+        "controller/include/types.h",
+        "    hover.w        = Eigen::Vector3d::Zero();\n",
+        "",
+    ),
+    (
+        "between samples attitude interpolates",
+        "controller/include/types.h",
+        ".slerp(u, Eigen::Quaterniond(b.rot))",
+        ".slerp(0., Eigen::Quaterniond(b.rot))",
+    ),
+    (
+        "between samples a trajectory interpolates",
+        "controller/include/types.h",
+        "        return interpolate(states[i - 1], states[i], t);",
+        "        return states[i - 1];",
+    ),
+    (
+        "interpolated yaw goes the short way round",
+        "controller/include/types.h",
+        "u * std::remainder(b.yaw - a.yaw, 2. * M_PI)",
+        "u * (b.yaw - a.yaw)",
+    ),
+    (
+        "a min-snap move ends with no jerk",
+        "controller/include/minsnap_generator.h",
+        "840. * tau - 5040. * t2 + 8400. * t3 - 4200. * t4",
+        "840. * tau - 5040. * t2 + 8400. * t3 - 4000. * t4",
+    ),
+    (
+        "a min-snap duration respects the acceleration limit",
+        "controller/include/minsnap_generator.h",
+        "return s2At(0.1 * (5. - std::sqrt(5.)));",
+        "return s2At(0.5);",
+    ),
+    (
+        "motor update is exact at any step size",
+        "include/volasim/vehicles/motor.h",
+        "      closed_up_      = -std::expm1(-dt / time_constant_up_);\n"
+        "      closed_down_    = -std::expm1(-dt / time_constant_down_);",
+        "      closed_up_      = dt / time_constant_up_;\n"
+        "      closed_down_    = dt / time_constant_down_;",
+    ),
+    (
+        "spin-up and spin-down use their own time constants",
+        "include/volasim/vehicles/motor.h",
+        "spinning_up ? closed_up_ : closed_down_",
+        "spinning_up ? closed_down_ : closed_up_",
+    ),
+    (
+        "a propeller's angle integrates its speed exactly",
+        "include/volasim/vehicles/motor.h",
+        "+= command_ * dt + gap * time_constant * closed;",
+        "+= speed_ * dt;",
+    ),
+    (
+        "yaw gives way when the rotors saturate",
+        "include/volasim/vehicles/rotor.h",
+        "  return tilted + largestFit(tilted, yaw, rotors) * yaw;",
+        "  return tilted + yaw;",
+    ),
+    (
+        "roll and pitch give way when the rotors saturate",
+        "include/volasim/vehicles/rotor.h",
+        "lift + largestFit(lift, tilt, rotors) * tilt;",
+        "lift + tilt;",
+    ),
+    (
+        "a share gives way before a rotor passes max thrust",
+        "include/volasim/vehicles/rotor.h",
+        "k = std::min(k, (max_thrust - base[i]) / share[i]);",
+        "k = std::min(k, 1.);",
+    ),
+    (
+        "a share gives way before a rotor goes below zero thrust",
+        "include/volasim/vehicles/rotor.h",
+        "k = std::min(k, base[i] / -share[i]);",
+        "k = std::min(k, 1.);",
+    ),
+    (
+        "a command that isn't a number stops the motor",
+        "include/volasim/vehicles/motor.h",
+        "std::isfinite(speed) ? std::clamp(speed, 0., max_speed_) : 0.",
+        "std::clamp(speed, 0., max_speed_)",
+    ),
+    (
+        "a short step's mean square avoids cancellation",
+        "include/volasim/vehicles/motor.h",
+        "      closed_up_      = -std::expm1(-dt / time_constant_up_);",
+        "      closed_up_      = 1. - std::exp(-dt / time_constant_up_);",
+    ),
+    (
+        "the decay is recomputed when the step size changes",
+        "include/volasim/vehicles/motor.h",
+        "    if (dt != decay_dt_) {",
+        "    if (decay_dt_ == 0.) {",
+    ),
+    (
+        "a step's mean squared speed includes the lag",
+        "include/volasim/vehicles/motor.h",
+        "gap * gap * 0.5 * time_constant * closed_sq",
+        "gap * gap * time_constant * closed_sq",
+    ),
+    (
+        "a rotor's thrust comes from its speed, not its command",
+        "include/volasim/vehicles/rotor.h",
+        "  double thrust() const { return propeller.thrust(motor.speed()); }",
+        "  double thrust() const { return propeller.thrust(motor.command()); }",
+    ),
+    (
+        "the physics step applies thrust averaged over the step",
+        "include/volasim/vehicles/rotor.h",
+        "    return propeller.thrust_coeff * motor.meanSquareSpeed();",
+        "    return propeller.thrust(motor.speed());",
+    ),
+    (
+        "a layout that can't torque about every axis is refused",
+        "include/volasim/vehicles/rotor.h",
+        "  if (decomposition.rank() < 4) {",
+        "  if (false) {",
+    ),
+    (
+        "motor command is capped at max speed",
+        "include/volasim/vehicles/motor.h",
+        "std::clamp(speed, 0., max_speed_)",
+        "std::max(speed, 0.)",
+    ),
+    (
+        "negative thrust stops the propeller",
+        "include/volasim/vehicles/propeller.h",
+        "std::max(thrust, 0.)",
+        "thrust",
+    ),
+    (
+        "rotor drag reacts against the spin",
+        "include/volasim/vehicles/rotor.h",
+        "spin == Spin::kCounterClockwise ? 1. : -1.",
+        "spin == Spin::kCounterClockwise ? -1. : 1.",
+    ),
+    (
+        "thrust lever arm",
+        "include/volasim/vehicles/rotor.h",
+        "position.cross(thrust * Eigen::Vector3d::UnitZ())",
+        "(thrust * Eigen::Vector3d::UnitZ()).cross(position)",
+    ),
 ]
 
 
@@ -157,6 +309,9 @@ SOURCES = [
     "tests/test_command_watchdog.cpp",
     "tests/test_asset_root.cpp",
     "tests/test_drone_id.cpp",
+    "tests/test_motor.cpp",
+    "tests/test_rotor.cpp",
+    "tests/test_trajectory.cpp",
     "src/simulation/world_buffer.cpp",
 ]
 

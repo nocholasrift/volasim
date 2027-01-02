@@ -1,10 +1,10 @@
 // volasim-goto: the default planner. It turns each goal the sim publishes into
-// a min-jerk trajectory straight there, and sends it to the controller and to
+// a minimum-snap trajectory straight there, and sends it to the controller and to
 // the sim's viz socket. It does no obstacle avoidance; swap in a real planner
 // for that, which plugs in the same way.
 
 #include "drone_id.h"
-#include "minjerk_generator.h"
+#include "minsnap_generator.h"
 #include "types.h"
 #include "zmq_topic.h"
 
@@ -18,6 +18,7 @@
 #include <Eigen/Core>
 #include <zmq.hpp>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -31,8 +32,18 @@
 
 namespace {
 
-// How long each trajectory takes, start to finish.
-constexpr double kDurationS = 2.0;
+// A planner's choices, not the vehicle's limits: the sim models no drag, so
+// the drone has no top speed of its own, and it could out-accelerate these
+// several times over. Each trajectory takes as long as the tightest of them
+// needs.
+struct Limits {
+  double max_speed{2.};      // m/s
+  double max_accel{4.};      // m/s^2; about 22 degrees of tilt
+  double max_yaw_rate{1.5};  // rad/s
+};
+
+// Even a move of nothing gets a trajectory the controller can hold.
+constexpr double kMinDurationS = 0.5;
 
 std::atomic_bool g_running{true};
 
@@ -85,30 +96,60 @@ volasim_msgs::Trajectory toProto(const vola::trajectory_t& traj,
 
 [[noreturn]] void usage(const std::string& error) {
   std::cerr << "volasim-goto: " << error << "\n"
-            << "usage: volasim-goto [--drone-id N]\n";
+            << "usage: volasim-goto [--drone-id N] [--max-speed M_PER_S]\n"
+            << "                    [--max-accel M_PER_S2] [--max-yaw-rate "
+               "RAD_PER_S]\n";
   std::exit(2);
 }
 
-std::uint32_t parseDroneId(int argc, char* argv[]) {
-  std::uint32_t drone_id = 0;
+double positive(const std::string& flag, const std::string& value) {
+  std::size_t consumed = 0;
+  double      number   = 0.;
+  try {
+    number = std::stod(value, &consumed);
+  } catch (const std::exception&) {
+    consumed = 0;
+  }
+  if (consumed != value.size() || !std::isfinite(number) || !(number > 0.)) {
+    usage(flag + " expects a positive number, got '" + value + "'");
+  }
+  return number;
+}
+
+struct Options {
+  std::uint32_t drone_id{0};
+  Limits        limits;
+};
+
+Options parseOptions(int argc, char* argv[]) {
+  Options options;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
-    if (arg != "--drone-id") {
+    if (arg != "--drone-id" && arg != "--max-speed" && arg != "--max-accel" &&
+        arg != "--max-yaw-rate") {
       usage("unknown option " + arg);
     }
     if (i + 1 >= argc) {
       usage(arg + " needs a value");
     }
 
-    const std::string                  value = argv[++i];
-    const std::optional<std::uint32_t> id    = volasim::parseDroneId(value);
-    if (!id) {
-      usage("--drone-id expects a drone id (0 to 4294967295), got '" + value +
-            "'");
+    const std::string value = argv[++i];
+    if (arg == "--drone-id") {
+      const std::optional<std::uint32_t> id = volasim::parseDroneId(value);
+      if (!id) {
+        usage("--drone-id expects a drone id (0 to 4294967295), got '" + value +
+              "'");
+      }
+      options.drone_id = *id;
+    } else if (arg == "--max-speed") {
+      options.limits.max_speed = positive(arg, value);
+    } else if (arg == "--max-accel") {
+      options.limits.max_accel = positive(arg, value);
+    } else {
+      options.limits.max_yaw_rate = positive(arg, value);
     }
-    drone_id = *id;
   }
-  return drone_id;
+  return options;
 }
 
 }  // namespace
@@ -117,7 +158,9 @@ int main(int argc, char* argv[]) {
   using volasim::endpoints::connectAddress;
   using volasim::endpoints::Socket;
 
-  const std::uint32_t drone_id = parseDroneId(argc, argv);
+  const Options       options  = parseOptions(argc, argv);
+  const std::uint32_t drone_id = options.drone_id;
+  const Limits&       limits   = options.limits;
 
   blackbox::init("volasim-goto");
   std::signal(SIGINT, onSignal);
@@ -137,10 +180,12 @@ int main(int argc, char* argv[]) {
   traj_pub.connect(connectAddress(Socket::kControl));
   traj_pub.connect(connectAddress(Socket::kViz));
 
-  BLACKBOX_INFO << "planning min-jerk trajectories to drone " << drone_id
-                << "'s goals";
+  BLACKBOX_INFO << "planning min-snap trajectories to drone " << drone_id
+                << "'s goals, at most " << limits.max_speed << " m/s, "
+                << limits.max_accel << " m/s^2, " << limits.max_yaw_rate
+                << " rad/s of yaw";
 
-  MinJerkGenerator    generator;
+  MinSnapGenerator    generator;
   std::optional<Pose> pose;
   // The sim re-sends its current goal periodically, so a goal is planned only
   // when it differs from the last one planned for. A re-send carries the same
@@ -189,24 +234,32 @@ int main(int argc, char* argv[]) {
 
     const Eigen::Vector3d target(goal.position().x(), goal.position().y(),
                                  goal.position().z());
-    vola::trajectory_t    traj =
-        generator.get_trajectory(pose->position, target, kDurationS);
-
     // Yaw eases from the current heading the short way round, on the same
-    // min-jerk profile. A step straight to the goal's yaw would make the Lee
+    // min-snap profile. A step straight to the goal's yaw would make the Lee
     // controller fly a turn of over 90 degrees as the opposite heading.
     const double turn = std::remainder(goal.yaw() - pose->yaw, 2. * M_PI);
+
+    const double distance = (target - pose->position).norm();
+    const double duration =
+        std::max({MinSnapGenerator::durationFor(distance, limits.max_speed,
+                                                limits.max_accel),
+                  MinSnapGenerator::kPeakSpeedFactor * std::abs(turn) /
+                      limits.max_yaw_rate,
+                  kMinDurationS});
+
+    vola::trajectory_t traj =
+        generator.get_trajectory(pose->position, target, duration);
     const vola::trajectory_t heading = generator.get_trajectory(
         Eigen::Vector3d(pose->yaw, 0., 0.),
-        Eigen::Vector3d(pose->yaw + turn, 0., 0.), kDurationS);
+        Eigen::Vector3d(pose->yaw + turn, 0., 0.), duration);
     for (std::size_t i = 0; i < traj.states.size(); ++i) {
       traj.states[i].yaw      = heading.states[i].pos.x();
       traj.states[i].yaw_rate = heading.states[i].vel.x();
     }
 
     traj_pub.send(toProto(traj, drone_id));
-    BLACKBOX_INFO << "new goal: min-jerk trajectory to " << target.transpose()
-                  << ", yaw " << goal.yaw();
+    BLACKBOX_INFO << "new goal: min-snap trajectory to " << target.transpose()
+                  << ", yaw " << goal.yaw() << ", " << duration << " s";
   }
 
   blackbox::shutdown();

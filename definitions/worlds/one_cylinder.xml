@@ -32,10 +32,6 @@
   </block:class>
 
    <vehicle name="drone1" class="hummingbird">
-     <inertia_matrix>0.0820 0. 0. 0. 0.0845 0. 0. 0. .1377</inertia_matrix>
-     <mass>4.34</mass>
-     <length>0.315</length>
-     <c_torque>8.004e-4</c_torque>
      <init_pose>-2.25 2.5 0.5</init_pose>
    </vehicle>
 

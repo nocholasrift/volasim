@@ -2,19 +2,18 @@
 #define DRONE_H
 
 #include <volasim/simulation/dynamic_object.h>
+#include <volasim/vehicles/rotor.h>
 #include <string>
+#include <vector>
 
 class Drone : public DynamicObject {
  public:
   static constexpr unsigned int N = 13;
-  static constexpr unsigned int M = 4;
 
   using X_t = Eigen::Matrix<double, N, 1>;
-  using U_t = Eigen::Matrix<double, M, 1>;
 
-  Drone(double dt);
-  Drone(const Eigen::Matrix3d& J_mat, double torque_const, double boom_length,
-        double mass, double dt);
+  Drone(const Eigen::Matrix3d& J_mat, double mass, std::vector<Rotor> rotors,
+        double dt);
 
   static Drone* fromXML(const pugi::xml_node& node);
 
@@ -29,8 +28,10 @@ class Drone : public DynamicObject {
   void setInput(const Eigen::VectorXd& u) override;
   void setInput(const std::string& buffer) override;
 
-  void setBoomLength(double length) { boom_length_ = length; }
-  void setTorqueConstant(double torque) { torque_const_ = torque; }
+  void stepActuators(double dt) override;
+
+  [[nodiscard]] std::vector<PropellerMount> propellerMounts() const override;
+  [[nodiscard]] double propellerAngle(std::size_t index) const override;
 
   volasim_msgs::DroneState getSimState() override;
   glm::vec3                getTranslation() override;
@@ -39,18 +40,17 @@ class Drone : public DynamicObject {
   glm::vec3                getBodyRates() override;
 
   void getForceAndTorque(Eigen::Vector3d& force,
-                         Eigen::Vector3d& torque) override;
+                         Eigen::Vector3d& torque) const override;
 
  private:
-  double boom_length_{0.75};
-  double torque_const_{0.1};
+  void commandThrustTorque(const Eigen::Vector4d& thrust_torque);
 
-  double max_thrust_{1.0};
+  std::vector<Rotor> rotors_;
+  ThrustAllocation   thrust_allocation_;
 
   static constexpr float kSimulDT = 1. / 60.;
 
   X_t x_;
-  U_t u_;
 };
 
 #endif
